@@ -98,3 +98,69 @@ def test_workspace_rejects_other_agents_overwriting_owned_file(tmp_path):
     else:
         raise AssertionError("A second agent must not overwrite a file owned by another agent.")
     assert workspace.read_file("shared.py") == "value = 1\n"
+
+
+
+def _configure_test_environment(tmp_path, monkeypatch):
+    workspace_root = tmp_path / "workspaces"
+    monkeypatch.setattr(db, "settings", SimpleNamespace(database_path=tmp_path / "orca.db"))
+    monkeypatch.setattr(orchestrator_module, "settings",
+                        SimpleNamespace(max_agents=8, workspace_root=workspace_root))
+    db.initialize()
+    return workspace_root
+
+
+def test_failed_agent_task_is_retried_once(tmp_path, monkeypatch):
+    workspace_root = _configure_test_environment(tmp_path, monkeypatch)
+    request = "Build a small calculator with arithmetic and interface modules."
+    run_id = db.create_run(request)
+
+    class FlakyRuntime:
+        def __init__(self):
+            self.attempts = {}
+
+        def execute(self, run_id, agent, task):
+            count = self.attempts.get(task["id"], 0) + 1
+            self.attempts[task["id"]] = count
+            if count == 1:
+                raise RuntimeError("temporary simulated failure")
+            filename = "arithmetic.py" if task["title"] == "Implement arithmetic" else "calculator.py"
+            Workspace(workspace_root / run_id).write_file(filename, "# generated\n", owner_id=agent["id"])
+            return f"Created {filename} on attempt {count}"
+
+    orchestrator = Orchestrator(provider=DemoProvider(), runtime=FlakyRuntime(), max_workers=2, max_retries=1)
+    orchestrator.run(run_id, request)
+
+    tasks = db.list_for_run("tasks", run_id)
+    messages = db.list_for_run("messages", run_id)
+    assert db.get("runs", run_id)["status"] == "completed"
+    assert {task["status"] for task in tasks} == {"completed"}
+    assert len([message for message in messages if message["kind"] == "task_retry"]) == 2
+
+
+def test_active_run_can_be_cancelled(tmp_path, monkeypatch):
+    import threading
+    from backend.orchestrator import request_cancel
+
+    workspace_root = _configure_test_environment(tmp_path, monkeypatch)
+    request = "Build a small calculator with arithmetic and interface modules."
+    run_id = db.create_run(request)
+    started = threading.Event()
+    release = threading.Event()
+
+    class BlockingRuntime:
+        def execute(self, run_id, agent, task):
+            started.set()
+            release.wait(timeout=5)
+            return "Stopped after cancellation request."
+
+    orchestrator = Orchestrator(provider=DemoProvider(), runtime=BlockingRuntime(), max_workers=2)
+    worker = threading.Thread(target=orchestrator.run, args=(run_id, request))
+    worker.start()
+    assert started.wait(timeout=3)
+    assert request_cancel(run_id) is True
+    release.set()
+    worker.join(timeout=5)
+
+    assert not worker.is_alive()
+    assert db.get("runs", run_id)["status"] == "cancelled"
