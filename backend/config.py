@@ -1,0 +1,28 @@
+from __future__ import annotations
+
+import os
+from dotenv import load_dotenv
+
+load_dotenv()
+from dataclasses import dataclass
+from pathlib import Path
+
+
+@dataclass(frozen=True)
+class Settings:
+    api_key: str = os.getenv("ORCA_API_KEY", "")
+    api_token: str = os.getenv("ORCA_API_TOKEN", "")
+    cors_origins: tuple[str, ...] = tuple(x.strip() for x in os.getenv("ORCA_CORS_ORIGINS", "").split(",") if x.strip())
+    provider: str = os.getenv("ORCA_PROVIDER", "openai-compatible")
+    base_url: str = os.getenv("ORCA_BASE_URL", "https://api.openai.com/v1").rstrip("/")
+    model: str = os.getenv("ORCA_MODEL", "gpt-4o-mini")
+    request_timeout: int = int(os.getenv("ORCA_REQUEST_TIMEOUT", "90"))
+    database_path: Path = Path(os.getenv("ORCA_DATABASE_PATH", ".orca/orca.db"))
+    workspace_root: Path = Path(os.getenv("ORCA_WORKSPACE_ROOT", "workspace")).resolve()
+    max_agents: int = int(os.getenv("ORCA_MAX_AGENTS", "8"))
+    max_tool_rounds: int = int(os.getenv("ORCA_MAX_TOOL_ROUNDS", "12"))
+    host: str = os.getenv("ORCA_HOST", "127.0.0.1")
+    port: int = int(os.getenv("ORCA_PORT", "8000"))
+
+
+settings = Settings()
