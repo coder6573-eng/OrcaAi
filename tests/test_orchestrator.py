@@ -178,3 +178,59 @@ def test_active_run_can_be_cancelled(tmp_path, monkeypatch):
 
     assert not worker.is_alive()
     assert db.get("runs", run_id)["status"] == "cancelled"
+
+
+
+def test_project_files_and_ownership_persist_across_runs(tmp_path, monkeypatch):
+    workspace_root = _configure_test_environment(tmp_path, monkeypatch)
+    project_id = db.create_project("Persistent project")
+    first_run = db.create_run("Create the first project file safely.", project_id)
+    first_agent = "agent-from-first-run"
+    project = db.get_project(project_id)
+    project_root = workspace_root / "projects" / project["workspace_key"]
+    first_workspace = Workspace(project_root, project_id=project_id, run_id=first_run)
+    first_workspace.write_file("src/core.py", "value = 1\n", owner_id=first_agent)
+
+    second_run = db.create_run("Continue the same project in another run.", project_id)
+    second_workspace = Workspace(project_root, project_id=project_id, run_id=second_run)
+    assert second_workspace.read_file("src/core.py") == "value = 1\n"
+    try:
+        second_workspace.write_file("src/core.py", "value = 2\n", owner_id="agent-from-second-run")
+    except Exception as exc:
+        assert "ownership conflict" in str(exc)
+    else:
+        raise AssertionError("An active prior run's file ownership must be enforced across runs.")
+
+    db.update("runs", first_run, status="completed")
+    second_workspace.write_file("src/core.py", "value = 2\n", owner_id="agent-from-second-run")
+    assert second_workspace.read_file("src/core.py") == "value = 2\n"
+
+
+def test_dependency_cycle_is_rejected_before_partial_plan_persistence(tmp_path, monkeypatch):
+    _configure_test_environment(tmp_path, monkeypatch)
+    request = "Build a calculator with cyclic dependencies for validation."
+    run_id = db.create_run(request)
+
+    class CyclicProvider:
+        def chat(self, messages, tools=None):
+            return {"content": json.dumps({
+                "summary": "Invalid cycle",
+                "agents": [
+                    {"name": "A", "role": "A", "expertise": "A", "instructions": "A"},
+                    {"name": "B", "role": "B", "expertise": "B", "instructions": "B"}
+                ],
+                "tasks": [
+                    {"title": "A task", "description": "A", "agent": "A", "depends_on": ["B task"]},
+                    {"title": "B task", "description": "B", "agent": "B", "depends_on": ["A task"]}
+                ]
+            })}
+
+    orchestrator = Orchestrator(provider=CyclicProvider(), runtime=DemoRuntime(tmp_path / "workspaces"))
+    try:
+        orchestrator.plan(run_id, request)
+    except ValueError as exc:
+        assert "cycle" in str(exc).lower()
+    else:
+        raise AssertionError("Dependency cycles must be rejected.")
+    assert db.list_for_run("agents", run_id) == []
+    assert db.list_for_run("tasks", run_id) == []
