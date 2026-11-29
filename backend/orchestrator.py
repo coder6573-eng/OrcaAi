@@ -201,6 +201,8 @@ class Orchestrator:
                     if cancel.is_set():
                         raise InterruptedError("Run cancelled by user.")
                     _wait_if_paused(run_id, cancel)
+                    if cancel.is_set():
+                        raise InterruptedError("Run cancelled by user.")
                     ready = [task for task in pending.values()
                              if all(dep in completed_titles for dep in task["depends_on"])]
                     if not ready:

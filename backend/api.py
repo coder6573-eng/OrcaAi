@@ -277,6 +277,7 @@ def cancel_run(run_id: str):
         return {"run_id": run_id, "status": "cancelled"}
     request_cancel(run_id)
     resume_run(run_id)
+    db.update("runs", run_id, status="cancellation_requested")
     db.add_event(run_id, "run_cancellation_requested", {})
     return {"run_id": run_id, "status": "cancellation_requested"}
 

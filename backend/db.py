@@ -192,6 +192,10 @@ def update(table: str, record_id: str, **fields: Any) -> None:
     assignments = ", ".join(f"{key}=?" for key in fields)
     with _lock, connect() as db:
         db.execute(f"UPDATE {table} SET {assignments} WHERE id=?", (*fields.values(), record_id))
+    if table in {"tasks", "agents"}:
+        event_fields = {key: value for key, value in fields.items() if key != "updated_at"}
+        add_event(record_id_run := get(table, record_id)["run_id"], f"{table}_updated",
+                  {"record_id": record_id, **event_fields})
 
 
 def get(table: str, record_id: str) -> dict[str, Any] | None:

@@ -25,7 +25,7 @@
 - `GET /api/runs/{run_id}/files` and `/files/{path}` — actual workspace files.
 
 ## States
-Run: `planning`, `awaiting_approval`, `running`, `paused`, `completed`, `failed`, `rejected`, `cancelled`.
+Run: `planning`, `awaiting_approval`, `running`, `paused`, `cancellation_requested`, `completed`, `failed`, `rejected`, `cancelled`.
 Agent/task records may be `superseded` after a pending request is edited. Keep them in history but
 present only IDs referenced by the current run.plan as the active plan.
 

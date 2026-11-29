@@ -17,7 +17,7 @@ Base URL: http://127.0.0.1:8000
 - GET /health — service health and whether a model key is configured.
 
 ## States
-Run: planning, awaiting_approval, running, paused, completed, failed, rejected, cancelled.
+Run: planning, awaiting_approval, running, paused, cancellation_requested, completed, failed, rejected, cancelled.
 Agent: idle, working, failed, cancelled.
 Task: pending, running, completed, failed, cancelled.
 

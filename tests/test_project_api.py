@@ -148,7 +148,7 @@ def test_project_workspaces_are_isolated(client):
     second = client.post("/api/projects", json={"name": "Project B"}).json()
     run_a = db.create_run("A sufficiently long request", first["id"])
     run_b = db.create_run("A sufficiently long request", second["id"])
-    path_a = workspace_root_for_run(run_a, first["id"], client.queue.jobs[0][1][0] if False else api.settings.workspace_root)
+    path_a = workspace_root_for_run(run_a, first["id"], api.settings.workspace_root)
     path_b = workspace_root_for_run(run_b, second["id"], api.settings.workspace_root)
     Workspace(path_a).write_file("same.txt", "project A")
     Workspace(path_b).write_file("same.txt", "project B")
