@@ -8,5 +8,4 @@ See backend/API.md for the frontend-facing API contract.
 3. Start the API: uvicorn backend.api:app --reload.
 4. Run tests: pytest.
 
-The workspace is isolated under ORCA_WORKSPACE_ROOT. Command execution is disabled by default;
-enable it only for a trusted local workspace by setting ORCA_ENABLE_COMMANDS=true.
+Project workspaces persist under ORCA_WORKSPACE_ROOT/projects and are isolated by project ID. Agent command execution is not exposed in V1; run tests through a trusted external runner.
