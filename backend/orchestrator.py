@@ -131,7 +131,8 @@ class Orchestrator:
                 "\"checks\":[\"...\"],\"issues\":[\"...\"]}. Do not claim tests ran unless reports say so."
             )},
             {"role": "user", "content": json.dumps({"request": request, "plan": plan.get("summary"),
-                                                    "task_results": task_rows})},
+                                                    "task_results": task_rows,
+                                                    "workspace_files": plan.get("workspace_files", [])})},
         ])
         evaluation = self._extract_json(response.get("content") or "")
         if not isinstance(evaluation.get("approved"), bool):
