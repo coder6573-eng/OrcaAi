@@ -280,3 +280,82 @@ def test_pause_and_resume_cooperatively_controls_active_agents(tmp_path, monkeyp
 
     assert not worker.is_alive()
     assert db.get("runs", run_id)["status"] == "completed"
+
+
+
+def test_task_dependencies_execute_in_order(tmp_path, monkeypatch):
+    workspace_root = _configure_test_environment(tmp_path, monkeypatch)
+    request = "Build a two-step project where the interface depends on the core module."
+    run_id = db.create_run(request)
+
+    class DependencyProvider:
+        def chat(self, messages, tools=None):
+            if "permanent Orca AI Main Agent Manager" in messages[0]["content"]:
+                return {"content": json.dumps({
+                    "summary": "Two-step build.",
+                    "agents": [
+                        {"name": "Core", "role": "Core", "expertise": "Python", "instructions": "Core."},
+                        {"name": "Interface", "role": "Interface", "expertise": "Python", "instructions": "Interface."}
+                    ],
+                    "tasks": [
+                        {"title": "Build core", "description": "Build core module.", "agent": "Core",
+                         "depends_on": []},
+                        {"title": "Build interface", "description": "Build interface module.", "agent": "Interface",
+                         "depends_on": ["Build core"]}
+                    ]
+                })}
+            return {"content": json.dumps({"approved": True, "summary": "Verified.", "checks": [], "issues": []})}
+
+    class OrderedRuntime:
+        def __init__(self):
+            self.order = []
+
+        def execute(self, run_id, agent, task):
+            self.order.append(task["title"])
+            return task["title"] + " complete"
+
+    runtime = OrderedRuntime()
+    Orchestrator(provider=DependencyProvider(), runtime=runtime, max_workers=2).run(run_id, request)
+    assert runtime.order == ["Build core", "Build interface"]
+    assert db.get("runs", run_id)["status"] == "completed"
+
+
+def test_exhausted_task_failure_blocks_dependents(tmp_path, monkeypatch):
+    _configure_test_environment(tmp_path, monkeypatch)
+    request = "Build two modules with a required first step."
+    run_id = db.create_run(request)
+
+    class FailingProvider:
+        def chat(self, messages, tools=None):
+            if "permanent Orca AI Main Agent Manager" in messages[0]["content"]:
+                return {"content": json.dumps({
+                    "summary": "Failure scenario.",
+                    "agents": [
+                        {"name": "Builder", "role": "Builder", "expertise": "Python", "instructions": "Build."},
+                        {"name": "Integrator", "role": "Integrator", "expertise": "Python", "instructions": "Integrate."}
+                    ],
+                    "tasks": [
+                        {"title": "Build dependency", "description": "First step.", "agent": "Builder",
+                         "depends_on": [], "max_attempts": 1},
+                        {"title": "Integrate dependent", "description": "Second step.", "agent": "Integrator",
+                         "depends_on": ["Build dependency"], "max_attempts": 1}
+                    ]
+                })}
+            return {"content": json.dumps({"approved": False, "summary": "Should not be reached.",
+                                           "checks": [], "issues": ["Task failure"]})}
+
+    class AlwaysFail:
+        def execute(self, run_id, agent, task):
+            raise RuntimeError("deliberate failure")
+
+    try:
+        Orchestrator(provider=FailingProvider(), runtime=AlwaysFail(), max_workers=2).run(run_id, request)
+    except RuntimeError as exc:
+        assert "deliberate failure" in str(exc)
+    else:
+        raise AssertionError("A task that exhausts its retry budget must fail the run.")
+
+    tasks = {task["title"]: task for task in db.list_for_run("tasks", run_id)}
+    assert db.get("runs", run_id)["status"] == "failed"
+    assert tasks["Build dependency"]["status"] == "failed"
+    assert tasks["Integrate dependent"]["status"] == "blocked"
