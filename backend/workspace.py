@@ -34,7 +34,7 @@ def _legacy_runs() -> list[dict[str, Any]]:
     result = []
     for project in db.list_projects():
         runs = db.list_project_runs(project["id"])
-        if len(runs) == 1 and runs[0]["id"] == project["workspace_key"]:
+        if len(runs) == 1 and project["description"] == f"Workspace retained for legacy run {runs[0]['id']}":
             result.append(runs[0])
     return result
 
