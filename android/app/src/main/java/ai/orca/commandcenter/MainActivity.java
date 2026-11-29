@@ -11,12 +11,14 @@ public class MainActivity extends Activity {
     private static final String FRONTEND_URL =
             "https://raw.githubusercontent.com/coder6573-eng/OrcaAi/main/index.html";
 
+    private WebView web;
+
     @SuppressLint("SetJavaScriptEnabled")
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
-        WebView web = new WebView(this);
+        web = new WebView(this);
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
@@ -33,7 +35,6 @@ public class MainActivity extends Activity {
 
     @Override
     public void onBackPressed() {
-        WebView web = (WebView) findViewById(android.R.id.content);
         if (web != null && web.canGoBack()) web.goBack();
         else super.onBackPressed();
     }
