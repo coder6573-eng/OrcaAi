@@ -78,7 +78,13 @@ class Orchestrator:
                     db.update("tasks", task["id"], status="running")
                     db.update("agents", agent["id"], status="working")
                     db.add_message(run_id, "manager", agent["id"], "task_assignment", f"Assigned: {task['title']}")
-                    result = self.runtime.execute(run_id, agent, task)
+                    try:
+                        result = self.runtime.execute(run_id, agent, task)
+                    except Exception as task_error:
+                        db.update("tasks", task["id"], status="failed", error=str(task_error))
+                        db.update("agents", agent["id"], status="failed")
+                        db.add_message(run_id, agent["id"], "manager", "task_failure", str(task_error))
+                        raise
                     db.update("tasks", task["id"], status="completed", result=result)
                     db.update("agents", agent["id"], status="idle")
                     db.add_message(run_id, agent["id"], None, "task_result", result)
