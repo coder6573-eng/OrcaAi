@@ -288,3 +288,19 @@ def list_runs(limit: int = 50, offset: int = 0, project_id: str | None = None) -
         row["plan"] = json.loads(row.pop("plan_json")) if row.get("plan_json") else None
         row["result"] = json.loads(row["result"]) if row.get("result") else None
     return result
+
+
+
+def transition_run(run_id: str, expected_statuses: list[str], new_status: str, **fields: Any) -> bool:
+    allowed = {"request", "request_revision", "plan_json", "result", "error"}
+    if not expected_statuses or not set(fields).issubset(allowed):
+        raise ValueError("Invalid run transition.")
+    values = {"status": new_status, **fields, "updated_at": now()}
+    assignments = ", ".join(f"{key}=?" for key in values)
+    placeholders = ", ".join("?" for _ in expected_statuses)
+    with _lock, connect() as db:
+        cursor = db.execute(
+            f"UPDATE runs SET {assignments} WHERE id=? AND status IN ({placeholders})",
+            (*values.values(), run_id, *expected_statuses),
+        )
+    return cursor.rowcount == 1

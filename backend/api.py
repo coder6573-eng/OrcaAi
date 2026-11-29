@@ -214,10 +214,12 @@ def edit_run(run_id: str, body: RunUpdate):
         raise HTTPException(409, "A request can only be edited while its plan awaits approval.")
     if body.request == run["request"]:
         raise HTTPException(400, "The edited request is unchanged.")
-    db.supersede_plan_records(run_id)
     revision = int(run.get("request_revision", 1)) + 1
-    db.update("runs", run_id, request=body.request, request_revision=revision,
-              plan_json=None, status="planning", result=None, error=None)
+    if not db.transition_run(run_id, ["awaiting_approval"], "planning",
+                             request=body.request, request_revision=revision,
+                             plan_json=None, result=None, error=None):
+        raise HTTPException(409, "The request state changed; reload before editing.")
+    db.supersede_plan_records(run_id)
     db.add_event(run_id, "request_edited", {"request_revision": revision, "previous_request": run["request"]})
     _executor.submit(Orchestrator().run, run_id, _prompt_for_run(body.request, run.get("project_id")), True, False)
     return {"run_id": run_id, "status": "planning", "request_revision": revision}
@@ -230,6 +232,9 @@ def approve_plan(run_id: str):
         raise HTTPException(404, "Run not found.")
     if run["status"] != "awaiting_approval" or not run.get("plan_json"):
         raise HTTPException(409, "No plan is currently awaiting approval.")
+    if not db.transition_run(run_id, ["awaiting_approval"], "running"):
+        raise HTTPException(409, "The plan state changed; reload before approving.")
+    db.add_event(run_id, "plan_approval_queued", {"request_revision": run.get("request_revision", 1)})
     _executor.submit(Orchestrator().run, run_id, run["request"], False, True)
     return {"run_id": run_id, "status": "running", "request_revision": run.get("request_revision", 1)}
 
@@ -241,7 +246,8 @@ def reject_plan(run_id: str, reason: str = "Plan rejected by user."):
         raise HTTPException(404, "Run not found.")
     if run["status"] != "awaiting_approval":
         raise HTTPException(409, "Only a plan awaiting approval can be rejected.")
-    db.update("runs", run_id, status="rejected", error=reason[:1000])
+    if not db.transition_run(run_id, ["awaiting_approval"], "rejected", error=reason[:1000]):
+        raise HTTPException(409, "The plan state changed; reload before rejecting.")
     db.add_event(run_id, "plan_rejected", {"reason": reason[:1000]})
     return {"run_id": run_id, "status": "rejected"}
 
@@ -254,7 +260,9 @@ def pause_run(run_id: str):
     if run["status"] != "running":
         raise HTTPException(409, "Only a running request can be paused.")
     request_pause(run_id)
-    db.update("runs", run_id, status="paused")
+    if not db.transition_run(run_id, ["running"], "paused"):
+        resume_run(run_id)
+        raise HTTPException(409, "The run state changed; reload before pausing.")
     db.add_event(run_id, "run_paused", {})
     return {"run_id": run_id, "status": "paused"}
 
@@ -266,8 +274,9 @@ def resume_paused_run(run_id: str):
         raise HTTPException(404, "Run not found.")
     if run["status"] != "paused":
         raise HTTPException(409, "Only a paused request can be resumed.")
+    if not db.transition_run(run_id, ["paused"], "running"):
+        raise HTTPException(409, "The run state changed; reload before resuming.")
     resume_run(run_id)
-    db.update("runs", run_id, status="running")
     db.add_event(run_id, "run_resumed", {})
     return {"run_id": run_id, "status": "running"}
 
@@ -280,12 +289,16 @@ def cancel_run(run_id: str):
     if run["status"] not in {"planning", "awaiting_approval", "running", "paused"}:
         raise HTTPException(409, "Run is not currently cancellable.")
     if run["status"] == "awaiting_approval":
-        db.update("runs", run_id, status="cancelled", error="Cancelled before plan approval.")
+        if not db.transition_run(run_id, ["awaiting_approval"], "cancelled",
+                                 error="Cancelled before plan approval."):
+            raise HTTPException(409, "The run state changed; reload before cancelling.")
         db.add_event(run_id, "run_cancelled", {"reason": "Cancelled before plan approval."})
         return {"run_id": run_id, "status": "cancelled"}
+    if not db.transition_run(run_id, ["planning", "running", "paused"],
+                             "cancellation_requested"):
+        raise HTTPException(409, "The run state changed; reload before cancelling.")
     request_cancel(run_id)
     resume_run(run_id)
-    db.update("runs", run_id, status="cancellation_requested")
     db.add_event(run_id, "run_cancellation_requested", {})
     return {"run_id": run_id, "status": "cancellation_requested"}
 

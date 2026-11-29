@@ -180,10 +180,9 @@ class Orchestrator:
                 raise InterruptedError("Run cancelled before execution started.")
             if approved:
                 run_record = db.get("runs", run_id)
-                if not run_record or run_record.get("status") != "awaiting_approval" or not run_record.get("plan_json"):
+                if not run_record or run_record.get("status") != "running" or not run_record.get("plan_json"):
                     raise ValueError("A persisted plan awaiting approval is required.")
                 plan = json.loads(run_record["plan_json"])
-                db.update("runs", run_id, status="running")
                 db.add_event(run_id, "plan_approved", {"request_revision": run_record.get("request_revision", 1)})
             else:
                 plan = self.plan(run_id, request)

@@ -17,7 +17,7 @@
 - `POST /api/runs` or `POST /api/projects/{id}/runs` — create request; planning is asynchronous.
 - `GET /api/runs/{run_id}` — request, status, plan, result, error, project_id and request_revision.
 - `PATCH /api/runs/{run_id}` — edit request only while `awaiting_approval`.
-- `POST /api/runs/{run_id}/approve` — approve persisted Main Manager plan and start assigned tasks.
+- `POST /api/runs/{run_id}/approve` — atomically approve the persisted Main Manager plan; duplicate approvals return 409.
 - `POST /api/runs/{run_id}/reject?reason=...` — reject a pending plan.
 - `POST /api/runs/{run_id}/pause`, `/resume`, `/cancel` — lifecycle controls.
 - `GET /api/runs/{run_id}/events` — append-only request and lifecycle history.

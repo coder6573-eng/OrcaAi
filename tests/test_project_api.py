@@ -125,6 +125,10 @@ def test_complete_project_request_edit_review_approve_and_workspace_flow(client)
 
     approved = client.post(f"/api/runs/{run_id}/approve")
     assert approved.status_code == 202
+    assert client.post(f"/api/runs/{run_id}/approve").status_code == 409
+    assert client.patch(f"/api/runs/{run_id}", json={
+        "request": "This edit must be rejected after approval."
+    }).status_code == 409
     client.queue.run_next()
     run = client.get(f"/api/runs/{run_id}").json()
     assert run["status"] == "completed"

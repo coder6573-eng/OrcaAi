@@ -52,7 +52,7 @@ collaboration messages and manager approval. It validates orchestration mechanic
 ## Request review and lifecycle
 - GET /api/runs?limit=50&offset=0&project_id=... — persisted run discovery.
 - PATCH /api/runs/{run_id} — edit request only while status is awaiting_approval; previous plan records are marked superseded, not deleted.
-- POST /api/runs/{run_id}/approve — execute the persisted Main Manager plan.
+- POST /api/runs/{run_id}/approve — atomically claim approval and execute the persisted Main Manager plan. Duplicate approvals return 409.
 - POST /api/runs/{run_id}/reject?reason=... — reject a pending plan.
 - POST /api/runs/{run_id}/pause and /resume — cooperative execution pause/resume.
 - POST /api/runs/{run_id}/cancel — cancel planning or execution, or cancel an unapproved plan.
