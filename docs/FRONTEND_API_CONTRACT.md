@@ -1,84 +1,40 @@
-# Orca AI frontend integration contract
+# Frontend/backend integration contract
 
-**Status:** Proposed frontend boundary — not an implemented backend API.
+**Status:** Implemented against the backend contract on `backend/core-engine` as inspected on 2026-11-29.
 
-The current UI is a static, local preview. Every project, agent, task, metric and activity item in `app.js` is illustrative sample data. Do not present these records as live orchestration state.
+## Existing endpoints consumed by the frontend
 
-## Integration principles
+Base URL defaults to `http://127.0.0.1:8000` and can be changed in Settings.
 
-- The Main Agent Manager is the source of truth for dynamically created agents and task assignments.
-- The frontend must not assume a fixed agent count, fixed role catalogue, or fixed agent names.
-- Agent IDs, task IDs, project IDs and event IDs should be stable opaque identifiers.
-- Runtime connection state must be distinct from agent state and from sample/demo mode.
-- UI actions should be disabled or clearly marked unavailable until the corresponding backend capability exists.
-- Events should be timestamped in UTC and include a sequence/cursor for reconnecting without gaps.
+- `GET /health` — connectivity and provider configuration check.
+- `POST /api/runs` — create a run; body `{"request":"..."}`; response includes `run_id` and initial status.
+- `GET /api/runs/{run_id}` — actual run record, status, request, timestamps, result and error.
+- `POST /api/runs/{run_id}/cancel` — request cancellation.
+- `GET /api/runs/{run_id}/agents` — actual dynamically created agent records.
+- `GET /api/runs/{run_id}/tasks` — actual persisted task records and agent assignments.
+- `GET /api/runs/{run_id}/messages` — actual persisted collaboration messages.
 
-## Suggested read models
+The client polls the run, agents, tasks and messages every three seconds while a run is active. Polling stops when the run reaches a terminal state. This matches the backend's current documented behavior; no SSE or WebSocket connection is assumed.
 
-### Workspace snapshot
+## Data integrity rules
 
-`GET /api/v1/workspaces/{workspaceId}/overview`
+- No sample, demo, fixture, fabricated or simulated records are included in the UI.
+- Counts are calculated only from records returned by the backend.
+- Missing records produce explicit empty states; a disconnected backend is not represented as an empty successful response.
+- Agent network links are derived only from persisted messages with a recipient ID.
+- No task progress percentage is shown because the current task schema does not expose progress.
+- Projects and live file browsing are explicitly unavailable because the current backend does not expose those endpoints.
+- Run IDs are stored locally to allow reconnection after reload. The API base URL is configurable for mobile devices connecting over a LAN.
 
-Returns workspace metadata, project summaries, aggregate counts and runtime connection status.
+## Backend gaps requested for integration
 
-### Agents
+1. `GET /api/runs` with pagination and recent-run metadata, so a user can discover existing runs without manually pasting an ID.
+2. A documented workspace/project model and read endpoints for projects and project metadata.
+3. A run workspace file manifest endpoint (and eventually file content/diff endpoints) for a usable file explorer.
+4. Structured agent lifecycle and task-reassignment events. The current persisted polling endpoints are sufficient for initial UI refresh but do not provide low-latency event delivery.
+5. A CORS policy for explicitly configured frontend origins when the frontend and backend are served from different origins. Prefer same-origin reverse proxy in production.
+6. A documented task progress field only if the runtime can report measured progress; the UI will not infer percentages from task status.
 
-`GET /api/v1/workspaces/{workspaceId}/agents`
+## Mobile notes
 
-Each agent record should include: `id`, `name`, `role`, `responsibilities`, `status`, `currentTaskId`, `createdAt`, `updatedAt`, and optional `parentAgentId`.
-
-Agent status values should be extensible. Suggested initial values: `provisioning`, `idle`, `working`, `waiting`, `blocked`, `review`, `completed`, `failed`, `terminated`.
-
-### Tasks
-
-`GET /api/v1/workspaces/{workspaceId}/tasks`
-
-Each task should include: `id`, `title`, `description`, `status`, `priority`, `assigneeAgentIds[]`, `dependencyTaskIds[]`, `progress`, `createdAt`, `updatedAt`, and optional `blockedReason`.
-
-### Projects and files
-
-`GET /api/v1/workspaces/{workspaceId}/projects`
-
-`GET /api/v1/projects/{projectId}/files`
-
-File ownership should support multiple contributors and history. Suggested fields: `path`, `projectId`, `branch`, `contributors[]`, `lastModifiedAt`, `changeStatus`, `diffUrl`.
-
-### Collaboration history
-
-`GET /api/v1/workspaces/{workspaceId}/messages?after={cursor}`
-
-Messages should include: `id`, `conversationId`, `fromAgentId`, `toAgentIds[]`, `taskId`, `kind`, `content`, `createdAt`, and optional `references[]`.
-
-Suggested message kinds: `message`, `finding`, `handoff`, `help_request`, `decision`, `status_update`.
-
-## Live event stream
-
-Preferred transport: Server-Sent Events at `GET /api/v1/workspaces/{workspaceId}/events` or a documented WebSocket equivalent.
-
-Suggested event envelope:
-
-```json
-{
-  "id": "event_opaque_id",
-  "sequence": 42,
-  "type": "agent.status_changed",
-  "occurredAt": "2026-01-01T12:00:00Z",
-  "workspaceId": "workspace_opaque_id",
-  "projectId": "project_opaque_id",
-  "payload": {}
-}
-```
-
-The client should handle reconnects, duplicate events, unknown event types and stale snapshots. Event types should cover agent lifecycle, task lifecycle, collaboration messages, file changes, project updates and runtime connectivity.
-
-## Write operations (future)
-
-Potential commands include task creation, task cancellation, agent pause/resume and runtime connection management. These must be defined with the orchestration team, validated server-side, authorized by workspace permissions and return explicit accepted/rejected results. The UI must never simulate a successful backend mutation.
-
-## Open questions for the Main Project Manager
-
-1. Which API version and authentication mechanism will the runtime expose?
-2. Will the event stream use SSE or WebSockets?
-3. What are the canonical lifecycle states for agents and tasks?
-4. How are workspace/project permissions represented?
-5. Are file diffs and branch metadata served by Orca or delegated to a Git provider adapter?
+The layout uses a collapsible touch navigation, fluid single-column cards, wrapping identifiers/content, responsive dialogs and no fixed-width data tables. Verify at 360px, 390px, 768px and 1280px viewport widths on real browser/device emulation before release.
