@@ -28,6 +28,15 @@ def connect() -> sqlite3.Connection:
 def initialize() -> None:
     with _lock, connect() as db:
         db.executescript("""
+        CREATE TABLE IF NOT EXISTS projects (
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            description TEXT NOT NULL DEFAULT '',
+            instructions TEXT NOT NULL DEFAULT '',
+            status TEXT NOT NULL DEFAULT 'active',
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
         CREATE TABLE IF NOT EXISTS runs (
             id TEXT PRIMARY KEY, request TEXT NOT NULL, status TEXT NOT NULL,
             plan_json TEXT, result TEXT, error TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
@@ -55,13 +64,91 @@ def initialize() -> None:
             created_at TEXT NOT NULL, UNIQUE(run_id, key)
         );
         """)
+        # Additive migration keeps databases created by the first backend version usable.
+        run_columns = {row["name"] for row in db.execute("PRAGMA table_info(runs)").fetchall()}
+        if "project_id" not in run_columns:
+            db.execute("ALTER TABLE runs ADD COLUMN project_id TEXT REFERENCES projects(id)")
 
 
-def create_run(request: str) -> str:
+def create_project(name: str, description: str = "", instructions: str = "") -> dict[str, Any]:
+    project_id, stamp = str(uuid.uuid4()), now()
+    with _lock, connect() as db:
+        db.execute(
+            "INSERT INTO projects(id,name,description,instructions,status,created_at,updated_at) "
+            "VALUES(?,?,?,?,?,?,?)",
+            (project_id, name.strip(), description.strip(), instructions.strip(), "active", stamp, stamp),
+        )
+    return get_project(project_id)  # type: ignore[return-value]
+
+
+def get_project(project_id: str) -> dict[str, Any] | None:
+    with _lock, connect() as db:
+        row = db.execute("SELECT * FROM projects WHERE id=?", (project_id,)).fetchone()
+    return dict(row) if row else None
+
+
+def list_projects(include_archived: bool = False) -> list[dict[str, Any]]:
+    query = """
+        SELECT p.*, COUNT(r.id) AS run_count, MAX(r.updated_at) AS last_activity_at
+        FROM projects p LEFT JOIN runs r ON r.project_id=p.id
+    """
+    if not include_archived:
+        query += " WHERE p.status='active'"
+    query += " GROUP BY p.id ORDER BY COALESCE(MAX(r.updated_at), p.updated_at) DESC"
+    with _lock, connect() as db:
+        rows = db.execute(query).fetchall()
+    return [dict(row) for row in rows]
+
+
+def update_project(project_id: str, **fields: Any) -> None:
+    allowed = {"name", "description", "instructions"}
+    if not fields or not set(fields).issubset(allowed):
+        raise ValueError("Unsupported project update.")
+    fields = {key: value.strip() for key, value in fields.items() if value is not None}
+    if not fields:
+        return
+    fields["updated_at"] = now()
+    assignments = ", ".join(f"{key}=?" for key in fields)
+    with _lock, connect() as db:
+        cursor = db.execute(f"UPDATE projects SET {assignments} WHERE id=?",
+                            (*fields.values(), project_id))
+        if cursor.rowcount == 0:
+            raise KeyError("Project not found.")
+
+
+def archive_project(project_id: str) -> None:
+    with _lock, connect() as db:
+        cursor = db.execute("UPDATE projects SET status='archived', updated_at=? WHERE id=?",
+                            (now(), project_id))
+        if cursor.rowcount == 0:
+            raise KeyError("Project not found.")
+
+
+def list_project_runs(project_id: str) -> list[dict[str, Any]]:
+    with _lock, connect() as db:
+        rows = db.execute(
+            "SELECT * FROM runs WHERE project_id=? ORDER BY created_at DESC", (project_id,)
+        ).fetchall()
+    result = [dict(row) for row in rows]
+    for row in result:
+        row["plan"] = json.loads(row.pop("plan_json")) if row.get("plan_json") else None
+        row["result"] = json.loads(row["result"]) if row.get("result") else None
+    return result
+
+
+def create_run(request: str, project_id: str | None = None) -> str:
     run_id, stamp = str(uuid.uuid4()), now()
     with _lock, connect() as db:
-        db.execute("INSERT INTO runs(id,request,status,created_at,updated_at) VALUES(?,?,?,?,?)",
-                   (run_id, request, "planning", stamp, stamp))
+        if project_id:
+            project = db.execute("SELECT status FROM projects WHERE id=?", (project_id,)).fetchone()
+            if not project:
+                raise KeyError("Project not found.")
+            if project["status"] != "active":
+                raise ValueError("Cannot start a run in an archived project.")
+        db.execute(
+            "INSERT INTO runs(id,request,status,created_at,updated_at,project_id) VALUES(?,?,?,?,?,?)",
+            (run_id, request, "planning", stamp, stamp, project_id),
+        )
     return run_id
 
 
@@ -98,7 +185,7 @@ def update(table: str, record_id: str, **fields: Any) -> None:
 
 
 def get(table: str, record_id: str) -> dict[str, Any] | None:
-    if table not in {"runs", "tasks", "agents"}:
+    if table not in {"runs", "tasks", "agents", "projects"}:
         raise ValueError("Unsupported table")
     with _lock, connect() as db:
         row = db.execute(f"SELECT * FROM {table} WHERE id=?", (record_id,)).fetchone()
