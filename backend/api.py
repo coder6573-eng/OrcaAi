@@ -9,7 +9,7 @@ from contextlib import asynccontextmanager
 from typing import Iterator
 
 from fastapi import FastAPI, Header, HTTPException, Query, Request
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from backend import db
@@ -27,7 +27,6 @@ async def lifespan(_: FastAPI):
     settings.workspace_root.mkdir(parents=True, exist_ok=True)
     migrate_legacy_workspaces()
     yield
-    _executor.shutdown(wait=False, cancel_futures=True)
 
 
 app = FastAPI(title="Orca AI Backend", version="1.0.0", lifespan=lifespan)
@@ -41,7 +40,7 @@ async def local_or_token_auth(request: Request, call_next):
         supplied = request.headers.get("authorization", "")
         expected = f"Bearer {settings.api_token}"
         if not hmac.compare_digest(supplied, expected):
-            return __import__("fastapi").responses.JSONResponse(
+            return JSONResponse(
                 {"detail": "Valid bearer token required."}, status_code=401)
     else:
         host = request.client.host if request.client else ""
