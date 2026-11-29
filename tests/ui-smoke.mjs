@@ -47,7 +47,7 @@ try{
   await live.waitForFunction(()=>document.querySelector("#project-select")?.value!=="");
   const projectId=await live.locator("#project-select").inputValue();
   await live.locator(".nav-item[data-view='projects']").click();
-  await live.getByText("Viewport integration project",{exact:true}).waitFor();
+  await live.locator(".project-card h2").filter({hasText:"Viewport integration project"}).waitFor();
   const connectedDimensions=await live.evaluate(()=>({viewport:window.innerWidth,document:document.documentElement.scrollWidth,body:document.body.scrollWidth}));
   assert.ok(connectedDimensions.document<=connectedDimensions.viewport+1,"Connected document overflow: "+JSON.stringify(connectedDimensions));
   assert.ok(connectedDimensions.body<=connectedDimensions.viewport+1,"Connected body overflow: "+JSON.stringify(connectedDimensions));
@@ -55,7 +55,7 @@ try{
   await live.locator('[data-act="edit-project"]').click();
   await live.locator("#project-description").fill("Updated by the real project PATCH endpoint.");
   await live.getByRole("button",{name:"Save project"}).click();
-  await live.getByText("Updated by the real project PATCH endpoint.",{exact:true}).waitFor();
+  await live.locator(".project-card p").filter({hasText:"Updated by the real project PATCH endpoint."}).waitFor();
   live.on("dialog",dialog=>dialog.accept());
   await live.locator('[data-act="archive-project"]').click();
   await live.getByText("archived",{exact:false}).first().waitFor();
