@@ -1,10 +1,42 @@
 from __future__ import annotations
 
 from pathlib import Path
+import shutil
 from typing import Any
 
 from backend import db
+from backend.config import settings
 
+
+
+def migrate_legacy_workspaces() -> int:
+    """Move legacy run-scoped directories into durable project roots without deleting data."""
+    moved = 0
+    for run in _legacy_runs():
+        project = db.get_project(run["project_id"])
+        if not project:
+            continue
+        old_root = (settings.workspace_root / run["id"]).resolve()
+        new_root = (settings.workspace_root / "projects" / project["workspace_key"]).resolve()
+        if old_root == new_root or not old_root.exists() or old_root.is_symlink():
+            continue
+        new_root.parent.mkdir(parents=True, exist_ok=True)
+        if new_root.exists():
+            continue
+        shutil.move(str(old_root), str(new_root))
+        for file_path in Workspace(new_root).list_files():
+            db.transfer_file_ownership(run["project_id"], file_path, "legacy-manager", run["id"])
+        moved += 1
+    return moved
+
+
+def _legacy_runs() -> list[dict[str, Any]]:
+    result = []
+    for project in db.list_projects():
+        runs = db.list_project_runs(project["id"])
+        if len(runs) == 1 and runs[0]["id"] == project["workspace_key"]:
+            result.append(runs[0])
+    return result
 
 class WorkspaceError(RuntimeError):
     pass
@@ -22,7 +54,15 @@ class Workspace:
     def resolve(self, relative: str) -> Path:
         if not isinstance(relative, str) or not relative.strip():
             raise WorkspaceError("A non-empty relative path is required.")
-        candidate = (self.root / relative).resolve()
+        raw = self.root / relative
+        cursor = self.root
+        for part in Path(relative).parts:
+            if part in {"", ".", ".."}:
+                continue
+            cursor = cursor / part
+            if cursor.is_symlink():
+                raise WorkspaceError("Symbolic links are not allowed in workspace paths.")
+        candidate = raw.resolve()
         if candidate != self.root and self.root not in candidate.parents:
             raise WorkspaceError("Path escapes the assigned project workspace.")
         return candidate
@@ -54,9 +94,13 @@ class Workspace:
         if len(content.encode("utf-8")) > 1_000_000:
             raise WorkspaceError("File writes are limited to 1 MB.")
         # Resolve the path before claiming ownership; never write through a symlink.
-        unresolved = self.root / path
-        if unresolved.is_symlink():
-            raise WorkspaceError("Writing through symbolic links is not allowed.")
+        cursor = self.root
+        for part in Path(path).parts:
+            if part in {"", ".", ".."}:
+                continue
+            cursor = cursor / part
+            if cursor.is_symlink():
+                raise WorkspaceError("Writing through symbolic links is not allowed.")
         relative = target.relative_to(self.root).as_posix()
         if self.project_id:
             if not self.run_id:
