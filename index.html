@@ -1,8 +1,8 @@
 <!doctype html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="theme-color" content="#0b0e14"><meta name="description" content="Orca AI — an intelligent engineering command center.">
+  <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0b0e14"><meta name="description" content="Orca AI engineering command center">
   <title>Orca AI — Command Center</title><link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
@@ -11,45 +11,32 @@
 <body>
 <div class="app-shell">
   <aside class="sidebar" id="sidebar">
-    <a class="brand" href="#" aria-label="Orca AI home"><span class="brand-mark">◈</span><span>orca<span class="brand-muted">.ai</span></span><span class="brand-tag">BETA</span></a>
-    <div class="workspace-switch"><div class="workspace-icon">O</div><div class="workspace-copy"><strong>Orca workspace</strong><small>Personal workspace</small></div><span class="chevron">⌄</span></div>
-    <div class="nav-label">WORKSPACE</div>
+    <a class="brand" href="#" aria-label="Orca AI home"><span class="brand-mark">◈</span><span>orca<span class="brand-muted">.ai</span></span></a>
+    <div class="workspace-switch"><div class="workspace-icon">O</div><div class="workspace-copy"><strong>Orca workspace</strong><small>Backend-connected workspace</small></div></div>
     <nav class="nav-list" aria-label="Main navigation">
-      <button class="nav-item active" data-view="overview"><span class="nav-icon">▦</span>Overview</button>
-      <button class="nav-item" data-view="projects"><span class="nav-icon">◫</span>Projects<span class="nav-count">3</span></button>
-      <button class="nav-item" data-view="tasks"><span class="nav-icon">☷</span>Tasks<span class="nav-count">8</span></button>
-      <button class="nav-item" data-view="agents"><span class="nav-icon">⌘</span>Agents<span class="nav-count" id="agent-nav-count">4</span></button>
-      <button class="nav-item" data-view="activity"><span class="nav-icon">◷</span>Activity</button>
+      <div class="nav-label">WORKSPACE</div>
+      <button class="nav-item active" data-view="overview">▦ <span>Overview</span></button>
+      <button class="nav-item" data-view="projects">◫ <span>Projects</span></button>
+      <button class="nav-item" data-view="tasks">☷ <span>Tasks</span></button>
+      <button class="nav-item" data-view="agents">⌘ <span>Agents</span></button>
+      <button class="nav-item" data-view="activity">◷ <span>Activity</span></button>
       <div class="nav-label nav-label-spaced">OBSERVABILITY</div>
-      <button class="nav-item" data-view="communication"><span class="nav-icon">⇄</span>Agent network</button>
-      <button class="nav-item" data-view="files"><span class="nav-icon">▤</span>Files & changes</button>
+      <button class="nav-item" data-view="network">⇄ <span>Agent network</span></button>
+      <button class="nav-item" data-view="files">▤ <span>Files & changes</span></button>
+      <button class="nav-item" data-view="settings">⚙ <span>Settings</span></button>
     </nav>
-    <div class="sidebar-bottom"><div class="runtime-card"><div class="runtime-head"><span class="status-dot"></span> Runtime disconnected</div><p>Connect an orchestration runtime to see live agent activity.</p><button class="runtime-link" disabled>Connection settings <span>↗</span></button></div><button class="nav-item" data-view="settings"><span class="nav-icon">⚙</span>Settings</button><div class="user-row"><div class="user-avatar">S</div><div><strong>Workspace owner</strong><small>Local preview</small></div><span class="more">···</span></div></div>
+    <div class="sidebar-bottom"><div class="runtime-card"><div class="runtime-head"><span class="status-dot" id="runtime-indicator"></span><span id="runtime-status">No run connected</span></div><p id="connection-copy">Connect to the backend and start a run, or enter an existing run ID.</p><button class="runtime-link" data-view="settings">Connection settings ↗</button></div></div>
   </aside>
   <main class="main-area">
-    <header class="topbar"><button class="mobile-menu" id="mobile-menu" aria-label="Toggle navigation">☰</button><div class="breadcrumb"><span>Workspace</span><b>/</b><strong id="breadcrumb-current">Overview</strong></div><div class="top-actions"><div class="demo-pill"><span></span> DEMO DATA</div><button class="icon-button" id="theme-toggle" aria-label="Toggle theme" title="Toggle theme">◐</button><button class="help-button" aria-label="Help">?</button></div></header>
+    <header class="topbar"><button class="mobile-menu" id="mobile-menu" aria-label="Toggle navigation">☰</button><div class="breadcrumb"><span>Workspace</span><b>/</b><strong id="page-title">Command center</strong></div><div class="top-actions"><span class="live-label">BACKEND DATA</span><button class="icon-button" id="theme-toggle" aria-label="Toggle theme">◐</button></div></header>
     <div class="page-content">
-      <section class="page-heading"><div><div class="eyebrow"><span class="eyebrow-line"></span> ENGINEERING OPERATIONS</div><h1 id="page-title">Command center<span class="heading-period">.</span></h1><p id="page-subtitle">A clear view of your projects, agents and engineering activity.</p></div><div class="heading-actions"><button class="button button-secondary" id="refresh-button">↻ <span>Refresh view</span></button><button class="button button-primary" id="new-task-button"><span>＋</span> New task</button></div></section>
-      <section class="notice-bar"><span class="notice-icon">i</span><span>This is a <strong>local preview</strong>. Metrics and activity below are illustrative sample data, not connected to an orchestration runtime.</span><button id="notice-dismiss" aria-label="Dismiss notice">×</button></section>
-      <section class="metric-grid" aria-label="Workspace metrics">
-        <article class="metric-card"><div class="metric-top"><span>Active projects</span><span class="metric-icon violet">◫</span></div><div class="metric-value">03</div><div class="metric-foot"><span class="metric-neutral">Across your workspace</span></div></article>
-        <article class="metric-card"><div class="metric-top"><span>Running agents</span><span class="metric-icon cyan">⌘</span></div><div class="metric-value">04<span class="metric-unit">/ 06</span></div><div class="metric-foot"><span class="tiny-dot green"></span><span>4 working · 2 idle</span></div></article>
-        <article class="metric-card"><div class="metric-top"><span>Tasks completed</span><span class="metric-icon green">✓</span></div><div class="metric-value">24</div><div class="metric-foot"><span class="metric-positive">↑ 6</span><span>this session</span></div></article>
-        <article class="metric-card"><div class="metric-top"><span>Needs attention</span><span class="metric-icon amber">!</span></div><div class="metric-value">02</div><div class="metric-foot"><span class="metric-warning">1 blocked · 1 review</span></div></article>
-      </section>
-      <section class="overview-grid">
-        <article class="panel project-panel"><div class="panel-heading"><div><div class="panel-kicker">YOUR WORK</div><h2>Active projects</h2></div><button class="text-button" data-go="projects">View all <span>→</span></button></div><div class="project-list" id="project-list"></div></article>
-        <article class="panel activity-panel"><div class="panel-heading"><div><div class="panel-kicker">LIVE FEED · SAMPLE</div><h2>Recent activity</h2></div><button class="icon-button subtle" data-go="activity" aria-label="View activity">↗</button></div><div class="activity-list" id="activity-list"></div></article>
-      </section>
-      <section class="overview-grid lower-grid">
-        <article class="panel agents-panel"><div class="panel-heading"><div><div class="panel-kicker">ORCHESTRATION</div><h2>Agent roster</h2></div><button class="text-button" data-go="agents">All agents <span>→</span></button></div><div class="agent-list" id="agent-list"></div></article>
-        <article class="panel tasks-panel"><div class="panel-heading"><div><div class="panel-kicker">EXECUTION QUEUE</div><h2>Priority tasks</h2></div><button class="text-button" data-go="tasks">Task board <span>→</span></button></div><div class="task-list" id="task-list"></div></article>
-      </section>
-      <footer class="page-footer"><span>◈ ORCA AI <span class="footer-muted">ENGINEERING COMMAND CENTER</span></span><span>Frontend preview <i>•</i> v0.1.0</span></footer>
+      <section class="page-heading"><div><div class="eyebrow"><span class="eyebrow-line"></span> ENGINEERING OPERATIONS</div><h1 id="heading-label">Command center.</h1><p id="page-subtitle">Live records from the selected Orca Manager run.</p></div><div class="heading-actions"><button class="button button-secondary" id="refresh-button">↻ <span>Refresh</span></button><button class="button button-primary" id="start-run">＋ Start run</button></div></section>
+      <div id="content-root" aria-live="polite"></div>
+      <footer class="page-footer"><span>◈ ORCA AI <span class="footer-muted">ENGINEERING COMMAND CENTER</span></span><span>Connected data only</span></footer>
     </div>
   </main>
 </div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
-<dialog class="detail-dialog" id="detail-dialog"><div class="dialog-head"><div><span class="panel-kicker">INSPECT</span><h2 id="dialog-title">Details</h2></div><button class="icon-button" id="dialog-close" aria-label="Close dialog">×</button></div><div id="dialog-body"></div></dialog>
+<dialog class="detail-dialog" id="run-dialog"><form id="run-form"><div class="dialog-head"><div><span class="panel-kicker">MAIN AGENT MANAGER</span><h2>Start a development run</h2></div><button type="button" class="icon-button" id="run-close" aria-label="Close" onclick="document.getElementById('run-dialog').close()">×</button></div><label for="run-request">Development request</label><textarea id="run-request" required minlength="8" maxlength="12000" placeholder="Describe the software engineering work you want Orca to coordinate."></textarea><div class="dialog-actions"><button type="button" class="button button-secondary" id="run-cancel-dialog" onclick="document.getElementById('run-dialog').close()">Cancel</button><button type="submit" class="button button-primary">Send to Manager</button></div></form></dialog>
 <script src="./app.js" defer></script>
 </body></html>
