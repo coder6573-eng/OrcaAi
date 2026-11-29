@@ -17,8 +17,14 @@ class AgentRuntime:
 
     def _dispatch(self, name: str, arguments: dict[str, Any], run_id: str,
                   agent: dict[str, Any]) -> str:
-        # Each run has an isolated root; agents in the run share files with ownership checks.
-        workspace = Workspace(self.workspace.root / run_id)
+        run = db.get("runs", run_id)
+        if run is None or not run.get("project_id"):
+            raise RuntimeError("Run has no project workspace.")
+        project = db.get_project(run["project_id"])
+        if project is None:
+            raise RuntimeError("Project workspace is unavailable.")
+        workspace = Workspace(self.workspace.root / "projects" / project["workspace_key"],
+                              project_id=run["project_id"], run_id=run_id)
         if name == "list_files":
             return json.dumps(workspace.list_files(arguments.get("path", ".")))
         if name == "read_file":
@@ -40,7 +46,7 @@ class AgentRuntime:
             return f"Published shared knowledge: {arguments['key']}"
         raise ValueError(f"Unknown tool: {name}")
 
-    def execute(self, run_id: str, agent: dict[str, Any], task: dict[str, Any]) -> str:
+    def execute(self, run_id: str, agent: dict[str, Any], task: dict[str, Any], cancel_event=None, pause_event=None) -> str:
         shared = db.get_knowledge(run_id)
         shared_text = "\n".join(f"- {item['key']}: {item['value']}" for item in shared) or "(none yet)"
         roster = db.list_for_run("agents", run_id)
@@ -64,12 +70,26 @@ class AgentRuntime:
                                          "tests run, results, and blockers."},
         ]
         for _ in range(settings.max_tool_rounds):
+            if cancel_event and cancel_event.is_set():
+                raise InterruptedError("Agent cancelled.")
+            while pause_event and pause_event.is_set():
+                if cancel_event and cancel_event.is_set():
+                    raise InterruptedError("Agent cancelled while paused.")
+                cancel_event.wait(0.1) if cancel_event else __import__("time").sleep(0.1)
             response = self.provider.chat(messages, TOOL_DEFINITIONS)
+            if cancel_event and cancel_event.is_set():
+                raise InterruptedError("Agent cancelled after provider response.")
             calls = response.get("tool_calls") or []
             if not calls:
                 return response.get("content") or "Agent returned no textual result."
             messages.append(response)
             for call in calls:
+                if cancel_event and cancel_event.is_set():
+                    raise InterruptedError("Agent cancelled before tool execution.")
+                while pause_event and pause_event.is_set():
+                    if cancel_event and cancel_event.is_set():
+                        raise InterruptedError("Agent cancelled while paused.")
+                    __import__("time").sleep(0.1)
                 fn = call.get("function", {})
                 try:
                     args = json.loads(fn.get("arguments") or "{}")
