@@ -79,6 +79,10 @@ class AgentRuntime:
             response = self.provider.chat(messages, TOOL_DEFINITIONS)
             if cancel_event and cancel_event.is_set():
                 raise InterruptedError("Agent cancelled after provider response.")
+            while pause_event and pause_event.is_set():
+                if cancel_event and cancel_event.is_set():
+                    raise InterruptedError("Agent cancelled while paused.")
+                __import__("time").sleep(0.1)
             calls = response.get("tool_calls") or []
             if not calls:
                 return response.get("content") or "Agent returned no textual result."
