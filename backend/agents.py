@@ -40,18 +40,23 @@ class AgentRuntime:
 
     def execute(self, run_id: str, agent: dict[str, Any], task: dict[str, Any]) -> str:
         shared = db.get_knowledge(run_id)
-        shared_text = "\\n".join(f"- {item['key']}: {item['value']}" for item in shared) or "(none yet)"
+        shared_text = "\n".join(f"- {item['key']}: {item['value']}" for item in shared) or "(none yet)"
         roster = db.list_for_run("agents", run_id)
-        roster_text = "\\n".join(
+        roster_text = "\n".join(
             f"- {item['name']} ({item['role']}), agent_id={item['id']}" for item in roster)
+        history = db.list_for_run("messages", run_id)[-50:]
+        history_text = "\n".join(
+            f"{item['sender_id']} -> {item['recipient_id'] or 'team'} [{item['kind']}]: {item['content']}"
+            for item in history) or "(no messages yet)"
         messages: list[dict[str, Any]] = [
             {"role": "system", "content": agent["instructions"] + (
-                "\\nYou are one member of a software engineering team. You can message teammates, "
+                "\nYou are one member of a software engineering team. You can message teammates, "
                 "read the collaboration history and publish shared findings. Use tools to inspect and "
                 "modify the actual project workspace. Never claim an operation succeeded unless its tool "
-                "result confirms it. Respect the task scope.\\nTeam roster:\\n" + roster_text +
-                "\\nShared project knowledge:\\n" + shared_text)},
-            {"role": "user", "content": f"Task: {task['title']}\\n\\n{task['description']}\\n\\n"
+                "result confirms it. Respect the task scope.\nTeam roster:\n" + roster_text +
+                "\nShared project knowledge:\n" + shared_text +
+                "\nRecent collaboration history:\n" + history_text)},
+            {"role": "user", "content": f"Task: {task['title']}\n\n{task['description']}\n\n"
                                          "Complete the task in the workspace. Coordinate with relevant teammates "
                                          "when interfaces or dependencies are unclear. Report files changed, "
                                          "tests run, results, and blockers."},
