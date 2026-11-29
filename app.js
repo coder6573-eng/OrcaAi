@@ -36,9 +36,10 @@ function shellStatus() {
   $("#runtime-status").textContent = state.run ? `Run · ${statusLabel(state.run.status)}` : "No run connected";
   $("#run-cancel").hidden = !(state.run && ["planning","running"].includes(state.run.status));
   $("#runtime-indicator").classList.toggle("connected", !!state.run);
-  $("#connection-copy").textContent = state.run
-    ? `Connected to run ${state.run.id}`
-    : "Connect to the backend and start a run, or enter an existing run ID.";
+  $("#connection-copy").textContent = state.error
+    ? `Backend unavailable: ${state.error}`
+    : state.run ? `Connected to run ${state.run.id}` : "Connect to the backend and start a run, or enter an existing run ID.";
+  if(state.error) $("#runtime-status").textContent = "Backend unavailable";
 }
 function renderOverview() {
   const counts = {
@@ -54,6 +55,7 @@ function renderOverview() {
       <article class="metric-card"><span>Tasks recorded</span><strong>${state.run?counts.tasks:"—"}</strong><small>From this run</small></article>
       <article class="metric-card"><span>Completed tasks</span><strong>${state.run?counts.completed:"—"}</strong><small>Backend-confirmed completion</small></article>
     </div>
+    ${state.error?`<section class="panel"><p class="error-text">Backend connection error: ${esc(state.error)}</p></section>`:""}
     <div class="overview-grid">
       <section class="panel"><div class="panel-heading"><div><span class="panel-kicker">MANAGER RUN</span><h2>Current execution</h2></div>${state.run?statusPill(state.run.status):""}</div>
         ${state.run?`<p class="run-request">${esc(state.run.request)}</p><p class="muted">Created ${date(state.run.created_at)} · Updated ${date(state.run.updated_at)}</p>${state.run.error?`<p class="error-text">${esc(state.run.error)}</p>`:""}` : empty("No run connected","Start a request or connect using an existing run ID. No workspace records are shown until then.")}
@@ -145,7 +147,7 @@ async function refreshRun() {
     state.run=run; state.agents=agents; state.tasks=tasks; state.messages=messages; state.error="";
   } catch(error) {
     state.error=error.message;
-    if(/404/.test(error.message)){state.run=null;state.agents=[];state.tasks=[];state.messages=[];}
+    state.run=null; state.agents=[]; state.tasks=[]; state.messages=[];
   } finally {state.loading=false; shellStatus(); renderView(state.activeView);}
 }
 async function startRun(request) {
