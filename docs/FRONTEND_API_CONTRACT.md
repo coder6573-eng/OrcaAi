@@ -1,10 +1,10 @@
 # Frontend/backend integration contract
 
-**Integration target:** the API implemented on `features/core-features` and documented in `backend/API.md`. The earlier `backend/core-engine` branch does not yet expose the complete V1 contract; integrate PR #3 before treating the full frontend as deployable against that branch.
+**Integration target:** `backend/api.py` on `backend/core-engine`, currently reporting FastAPI version `1.0.0`. The branch's `backend/API.md` is stale and does not yet document all routes implemented in the API module; a documentation update has been requested on backend PR #2.
 
 ## API mapping
 
-| UI workflow | Backend contract |
+| UI workflow | Implemented API route |
 |---|---|
 | Verify backend | `GET /health` |
 | List projects | `GET /api/projects?include_archived=true` |
@@ -18,38 +18,39 @@
 | Read persisted plan/status | `GET /api/runs/{run_id}` |
 | Approve / reject plan | `POST /api/runs/{run_id}/approve`, `POST /api/runs/{run_id}/reject?reason=...` |
 | Pause / resume / cancel | `POST /api/runs/{run_id}/pause`, `/resume`, `/cancel` |
-| Agents / tasks / messages / events | `GET /api/runs/{run_id}/agents`, `/tasks`, `/messages`, `/events` |
+| Agents / tasks / messages / events | `GET /api/runs/{run_id}/agents`, `/tasks`, `/messages`, `/events?limit=500` |
 | Project file manifest | `GET /api/projects/{project_id}/files` returns `[{run_id,path}]` |
+| File ownership | `GET /api/projects/{project_id}/ownership` |
 | Read workspace file | `GET /api/runs/{run_id}/files/{path}` returns `{path,content}` |
+| Optional event stream | `GET /api/runs/{run_id}/events/stream` (SSE; current UI uses polling) |
 
-The UI polls persisted records every three seconds. The API does not currently provide SSE/WebSocket events. The UI stops polling once the selected run reaches a terminal state; use Refresh to reload history.
+## Authentication and mobile network access
+
+- `GET /health` is public and is the only endpoint used to set the green connected state.
+- When `ORCA_API_TOKEN` is configured, protected requests require `Authorization: Bearer <token>`. The Settings screen accepts this token and stores it in the current browser tab's session storage.
+- Without a token, the backend restricts protected API access to loopback clients. Remote/mobile access therefore requires configuring `ORCA_API_TOKEN`.
+- Configure `ORCA_CORS_ORIGINS` with the exact frontend origin. The current backend config defaults to an empty CORS allowlist.
+- Use the laptop LAN IP from the phone; `127.0.0.1` on a phone points to the phone itself.
 
 ## Data integrity
 
 - The frontend contains no sample/demo agents, tasks, projects, messages, events or progress values.
 - The green connected state is shown only after `GET /health` responds with `status: "ok"`.
-- Failed API requests clear stale selected-run records and display an error.
-- Empty states are rendered only after successful API responses with empty arrays.
-- Main Manager plan agents/tasks are read from the persisted `run.plan`; execution status comes from task/agent records.
-- The network uses only persisted messages where both sender and recipient IDs match actual agents in the selected run. Broadcasts and Manager-to-agent messages remain visible in message history but are not drawn as agent-to-agent links.
-- Task statuses and dependency names are displayed. There is no numeric task progress field in the contract, so no progress percentages are inferred.
-- Project file manifests and actual file contents are available. The current API does not provide a Git diff or file-change metadata endpoint; the UI does not fabricate diffs.
+- Failed API requests clear stale selected-run records and display an error. Empty states are shown only after successful API responses with empty arrays.
+- Main Manager plan agents/tasks are read from the persisted `run.plan`; execution state comes from task/agent records.
+- The network uses only persisted messages where both sender and recipient IDs match actual agents in the selected run. Broadcasts and Manager-to-agent messages remain in message history but are not drawn as agent-to-agent links.
+- Task statuses and dependency names are displayed. The API has no numeric task-progress field, so no progress percentages are inferred.
+- Project files are read from the shared persistent project workspace. The UI displays actual file paths, file contents and backend-recorded ownership metadata.
+- The current API does not provide a Git diff endpoint or versioned file-change history; the UI does not fabricate diffs.
 
 ## Lifecycle semantics
 
 - A plan is editable/approvable/rejectable only while the run status is `awaiting_approval`.
-- Editing a pending request supersedes the previous plan's agent/task records and starts a new planning revision.
-- Pause and cancellation are cooperative as documented by the backend.
-- The UI sends lifecycle actions to their documented routes and refreshes from backend state; a success toast is shown only after a successful response.
+- Editing a pending request supersedes previous plan agent/task records and starts a new planning revision.
+- Pause and cancellation are cooperative as implemented by the backend.
+- The UI sends lifecycle actions to documented API routes and refreshes from backend state; a success toast is shown only after a successful response.
+- The frontend currently polls records every three seconds. SSE is available in the backend but is not used by this implementation.
 
-## Mobile and deployment
+## Responsive validation
 
-The UI uses a collapsible touch navigation, fluid layouts, responsive dialogs and file contents that wrap. A Playwright viewport smoke test runs at 360px, 390px, 768px and 1280px and captures screenshots as a workflow artifact.
-
-For phone access to a laptop-hosted server:
-1. Bind the backend to `0.0.0.0` and serve the frontend on `0.0.0.0:4319`.
-2. Configure `ORCA_CORS_ORIGINS` with the exact laptop frontend origin, e.g. `http://192.168.1.20:4319`.
-3. Set the frontend API base URL to `http://192.168.1.20:8000` in Settings.
-4. Use the laptop LAN IP from the phone; `127.0.0.1` on a phone points to the phone itself.
-
-The UI has no authentication layer of its own; production deployment must be behind the backend's intended access controls/network boundary.
+A Playwright viewport smoke test runs at 360px, 390px, 768px and 1280px. It checks horizontal overflow, mobile navigation, responsive project dialog sizing, and the truthful disconnected state. Screenshots are uploaded as a GitHub Actions artifact named `orca-ui-viewport-screenshots`.
