@@ -18,8 +18,8 @@ Base URL: http://127.0.0.1:8000
 
 ## States
 Run: planning, awaiting_approval, running, paused, cancellation_requested, completed, failed, rejected, cancelled.
-Agent: idle, working, failed, cancelled.
-Task: pending, running, completed, failed, cancelled.
+Agent: idle, working, failed, cancelled, superseded.
+Task: pending, running, completed, failed, cancelled, superseded.
 
 ## Live updates
 Independent ready tasks run concurrently (one task per agent at a time). Each run has an isolated workspace; first-writer file ownership prevents another agent from overwriting an owned path. Failed tasks are retried once by default. The Main Manager evaluates task reports plus an observed workspace manifest and bounded file-content snapshot before marking a run completed. Task ownership is currently process-local (it resets on backend restart); command execution remains disabled by default and is not an OS-level sandbox. Cancellation is cooperative and takes effect between provider/tool operations.
