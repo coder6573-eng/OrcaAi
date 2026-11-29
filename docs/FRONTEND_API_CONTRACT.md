@@ -53,4 +53,4 @@
 
 ## Responsive validation
 
-A Playwright viewport smoke test runs at 360px, 390px, 768px and 1280px. It checks horizontal overflow, mobile navigation, responsive project dialog sizing, and the truthful disconnected state. Screenshots are uploaded as a GitHub Actions artifact named `orca-ui-viewport-screenshots`.
+Playwright checks run at 360px, 390px, 768px and 1280px for horizontal overflow, mobile navigation, responsive project dialog sizing and truthful disconnected state. The workflow also starts an isolated instance of the actual `backend/core-engine` API with a temporary SQLite database and bearer token, then verifies authenticated project creation, editing and archiving plus invalid-token disconnected behavior. Screenshots are uploaded as a GitHub Actions artifact named `orca-ui-viewport-screenshots`.
