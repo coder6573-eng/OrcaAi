@@ -163,10 +163,11 @@ def test_active_run_can_be_cancelled(tmp_path, monkeypatch):
     release = threading.Event()
 
     class BlockingRuntime:
-        def execute(self, run_id, agent, task):
+        def execute(self, run_id, agent, task, cancel_event=None):
             started.set()
-            release.wait(timeout=5)
-            return "Stopped after cancellation request."
+            while cancel_event and not cancel_event.wait(0.02):
+                release.wait(timeout=0.02)
+            raise InterruptedError("Agent observed cancellation.")
 
     orchestrator = Orchestrator(provider=DemoProvider(), runtime=BlockingRuntime(), max_workers=2)
     worker = threading.Thread(target=orchestrator.run, args=(run_id, request))
