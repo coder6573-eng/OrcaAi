@@ -54,7 +54,10 @@ class DemoRuntime:
     def execute(self, run_id, agent, task):
         # Both tasks must reach this barrier together: it proves parallel dispatch.
         self.ready.wait(timeout=5)
-        workspace = Workspace(self.root / run_id)
+        run = db.get("runs", run_id)
+        project = db.get_project(run["project_id"])
+        workspace = Workspace(self.root / "projects" / project["workspace_key"],
+                              project_id=run["project_id"], run_id=run_id)
         if task["title"] == "Write arithmetic module":
             path, source = "arithmetic.py", "def add(a, b):\n    return a + b\n"
         else:
@@ -84,7 +87,8 @@ def main():
         agents = db.list_for_run("agents", run_id)
         tasks = db.list_for_run("tasks", run_id)
         messages = db.list_for_run("messages", run_id)
-        files = Workspace(workspace_root / run_id).list_files()
+        project = db.get_project(run["project_id"])
+        files = Workspace(workspace_root / "projects" / project["workspace_key"]).list_files()
 
         print(f"Run: {run_id}")
         print(f"Status: {run['status']}")
