@@ -29,11 +29,15 @@ class DemoProvider:
                      "agent": "Interface specialist", "depends_on": []}
                 ]
             })}
+        review_input = json.loads(messages[1]["content"])
+        observed = set(review_input.get("workspace_files", []))
+        approved = {"arithmetic.py", "calculator.py"}.issubset(observed)
         return {"content": json.dumps({
-            "approved": True,
-            "summary": "Both modules were created and the task reports agree.",
-            "checks": ["Two independent agent tasks completed", "Both expected files were written"],
-            "issues": []
+            "approved": approved,
+            "summary": "Manager checked the actual workspace manifest and task reports.",
+            "checks": ["Two independent agent tasks completed",
+                       f"Observed workspace files: {sorted(observed)}"],
+            "issues": [] if approved else ["Expected integrated files are missing."]
         })}
 
 
