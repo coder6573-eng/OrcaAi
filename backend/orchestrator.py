@@ -130,7 +130,8 @@ class Orchestrator:
             )},
             {"role": "user", "content": json.dumps({"request": request, "plan": plan.get("summary"),
                                                     "task_results": task_rows,
-                                                    "workspace_files": plan.get("workspace_files", [])})},
+                                                    "workspace_files": plan.get("workspace_files", []),
+                                                    "workspace_snapshot": plan.get("workspace_snapshot", {})})},
         ])
         evaluation = self._extract_json(response.get("content") or "")
         if not isinstance(evaluation.get("approved"), bool):
@@ -185,7 +186,12 @@ class Orchestrator:
             from backend.workspace import Workspace
             runtime_workspace = getattr(self.runtime, "workspace", None)
             workspace_root = runtime_workspace.root if runtime_workspace is not None else settings.workspace_root
-            plan["workspace_files"] = Workspace(workspace_root / run_id).list_files()
+            verified_workspace = Workspace(workspace_root / run_id)
+            plan["workspace_files"] = verified_workspace.list_files()
+            plan["workspace_snapshot"] = {
+                path: verified_workspace.read_file(path)[:8000]
+                for path in plan["workspace_files"][:20]
+            }
             evaluation = self.evaluate(request, plan)
             report = {"summary": plan.get("summary", ""), "evaluation": evaluation,
                       "tasks": db.list_for_run("tasks", run_id), "agents": db.list_for_run("agents", run_id)}
