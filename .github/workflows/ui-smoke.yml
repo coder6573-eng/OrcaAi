@@ -1,0 +1,49 @@
+name: UI viewport smoke tests
+
+on:
+  push:
+    branches: [ui-ux/command-center]
+  pull_request:
+    branches: [main]
+    paths:
+      - "index.html"
+      - "styles.css"
+      - "app.js"
+      - "tests/**"
+      - ".github/workflows/ui-smoke.yml"
+
+jobs:
+  viewport-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+      - name: Install Playwright
+        run: |
+          npm install --no-save --package-lock=false playwright
+          npx playwright install --with-deps chromium
+      - name: Start static frontend server
+        run: |
+          nohup python -m http.server 4319 --bind 127.0.0.1 >/tmp/orca-frontend.log 2>&1 &
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent http://127.0.0.1:4319 >/dev/null; then exit 0; fi
+            sleep 1
+          done
+          cat /tmp/orca-frontend.log
+          exit 1
+      - name: Test mobile, tablet and desktop viewports
+        run: node tests/ui-smoke.mjs
+      - name: Upload viewport screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: orca-ui-viewport-screenshots
+          path: artifacts/*.png
+          if-no-files-found: warn
+          retention-days: 14
