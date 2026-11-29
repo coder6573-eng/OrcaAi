@@ -82,3 +82,23 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
      "parameters": {"type": "object", "properties": {"command": {"type": "array", "items": {"type": "string"}}},
                     "required": ["command"]}}},
 ]
+
+TOOL_DEFINITIONS.extend([
+    {"type": "function", "function": {"name": "send_message",
+     "description": "Send a traceable message to another agent or the Main Manager. Use the recipient agent ID from the run roster; use null for a team-wide message.",
+     "parameters": {"type": "object", "properties": {
+         "recipient_id": {"type": ["string", "null"]}, "kind": {"type": "string"},
+         "content": {"type": "string"}},
+         "required": ["kind", "content"]}}},
+    {"type": "function", "function": {"name": "read_messages",
+     "description": "Read the run's collaboration history to see questions, handoffs and findings from other agents.",
+     "parameters": {"type": "object", "properties": {}, "required": []}}},
+    {"type": "function", "function": {"name": "read_shared_knowledge",
+     "description": "Read the current shared project knowledge store.",
+     "parameters": {"type": "object", "properties": {}, "required": []}}},
+    {"type": "function", "function": {"name": "publish_knowledge",
+     "description": "Publish or update a reusable project fact, decision, API contract or finding for the whole team.",
+     "parameters": {"type": "object", "properties": {
+         "key": {"type": "string"}, "value": {"type": "string"}},
+         "required": ["key", "value"]}}}
+])
