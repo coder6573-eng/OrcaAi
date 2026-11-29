@@ -167,3 +167,10 @@ def test_plan_edit_approval_and_rejection_lifecycle(tmp_path, monkeypatch):
         assert client.get(f"/api/runs/{rejected_id}").json()["status"] == "awaiting_approval"
         assert client.post(f"/api/runs/{rejected_id}/reject?reason=Not%20needed").status_code == 200
         assert client.get(f"/api/runs/{rejected_id}").json()["status"] == "rejected"
+
+        cancelled = client.post(f"/api/projects/{project_id}/runs", json={
+            "request": "Create another plan and cancel before approval."
+        })
+        cancelled_id = cancelled.json()["run_id"]
+        assert client.post(f"/api/runs/{cancelled_id}/cancel").status_code == 202
+        assert client.get(f"/api/runs/{cancelled_id}").json()["status"] == "cancelled"
