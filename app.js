@@ -34,6 +34,7 @@ function statusPill(status) {
 }
 function shellStatus() {
   $("#runtime-status").textContent = state.run ? `Run · ${statusLabel(state.run.status)}` : "No run connected";
+  $("#run-cancel").hidden = !(state.run && ["planning","running"].includes(state.run.status));
   $("#runtime-indicator").classList.toggle("connected", !!state.run);
   $("#connection-copy").textContent = state.run
     ? `Connected to run ${state.run.id}`
@@ -102,7 +103,7 @@ function renderView(view) {
     settings:["Connection settings","Configure the backend address and connect to a run."]
   };
   const [title,subtitle]=meta[view]||meta.overview;
-  $("#page-title").textContent=title; $("#page-subtitle").textContent=subtitle;
+  $("#page-title").textContent=title; $("#heading-label").textContent=title+"."; $("#page-subtitle").textContent=subtitle;
   document.querySelectorAll("[data-view]").forEach(el=>el.classList.toggle("active",el.dataset.view===view));
   if(view==="overview") renderOverview();
   else if(view==="agents") $("#content-root").innerHTML=`<section class="panel"><div class="panel-heading"><h2>Agents · ${state.agents.length}</h2></div>${renderAgentRows()}</section>`;
@@ -110,7 +111,9 @@ function renderView(view) {
   else if(view==="network") {
     const links=new Map();
     state.messages.forEach(m=>{
-      if(m.recipient_id) { const key=[m.sender_id,m.recipient_id].sort().join("::"); links.set(key,(links.get(key)||0)+1); }
+      const fromAgent=state.agents.some(a=>a.id===m.sender_id);
+      const toAgent=state.agents.some(a=>a.id===m.recipient_id);
+      if(fromAgent && toAgent) { const key=[m.sender_id,m.recipient_id].sort().join("::"); links.set(key,(links.get(key)||0)+1); }
     });
     const edges=[...links.entries()].map(([key,count])=>{
       const [a,b]=key.split("::");
@@ -165,6 +168,8 @@ function bind() {
     const nav=e.target.closest("[data-view]"); if(nav){renderView(nav.dataset.view);return;}
     if(e.target.closest("#mobile-menu")) $("#sidebar").classList.toggle("open");
     if(e.target.closest("#start-run")) $("#run-dialog").showModal();
+    if(e.target.closest("#save-api")) saveApiSettings();
+    if(e.target.closest("#connect-run")) connectRun();
     if(e.target.closest("#dialog-close")) $("#detail-dialog")?.close();
   });
   $("#run-form").addEventListener("submit",e=>{e.preventDefault();const request=$("#run-request").value.trim();if(request.length<8){toast("Enter a development request of at least 8 characters.");return;}startRun(request);});
@@ -175,15 +180,17 @@ function bind() {
   });
   $("#refresh-button").addEventListener("click",()=>refreshRun());
   $("#theme-toggle").addEventListener("click",()=>{document.body.classList.toggle("light-theme");});
-  $("#connect-run").addEventListener("click",async()=>{
-    const id=$("#run-id").value.trim();if(!id)return;
-    state.runId=id;localStorage.setItem("orca.runId",id);await refreshRun();startPolling();
-  });
-  $("#save-api").addEventListener("click",async()=>{
-    const value=$("#api-base").value.trim().replace(/\/$/,"");if(!/^https?:\/\//i.test(value)){toast("Enter a valid http:// or https:// URL");return;}
-    state.apiBase=value;localStorage.setItem("orca.apiBase",value);
-    try{const health=await api("/health");$("#health-result").textContent=`Backend healthy · provider configured: ${health.provider_configured?"yes":"no"}`;toast("Backend address saved");}
-    catch(error){$("#health-result").textContent="Connection failed: "+error.message;}
-  });
+}
+async function connectRun() {
+  const id=$("#run-id")?.value.trim();if(!id)return;
+  state.runId=id;localStorage.setItem("orca.runId",id);await refreshRun();startPolling();
+}
+async function saveApiSettings() {
+  const value=$("#api-base")?.value.trim().replace(/\/$/,"");if(!value)return;
+  if(!/^https?:\/\//i.test(value)){toast("Enter a valid http:// or https:// URL");return;}
+  state.apiBase=value;localStorage.setItem("orca.apiBase",value);
+  try{const health=await api("/health");$("#health-result").textContent=`Backend healthy · provider configured: ${health.provider_configured?"yes":"no"}`;toast("Backend address saved");}
+  catch(error){$("#health-result").textContent="Connection failed: "+error.message;}
+}
 }
 bind(); shellStatus(); renderView("overview"); refreshRun(); startPolling();
