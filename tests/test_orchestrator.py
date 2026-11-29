@@ -52,7 +52,10 @@ class DemoRuntime:
         started = time.monotonic()
         self.barrier.wait(timeout=3)
         self.elapsed = time.monotonic() - started
-        workspace = Workspace(self.root / run_id)
+        run = db.get("runs", run_id)
+        project = db.get_project(run["project_id"])
+        workspace = Workspace(self.root / "projects" / project["workspace_key"],
+                               project_id=run["project_id"], run_id=run_id)
         filename = "arithmetic.py" if task["title"] == "Implement arithmetic" else "calculator.py"
         body = "def add(a, b):\n    return a + b\n" if filename == "arithmetic.py" else (
             "from arithmetic import add\n\ndef calculate(a, b):\n    return add(a, b)\n"
@@ -77,7 +80,8 @@ def test_manager_runs_two_agents_in_parallel_and_evaluates(tmp_path, monkeypatch
     agents = db.list_for_run("agents", run_id)
     tasks = db.list_for_run("tasks", run_id)
     messages = db.list_for_run("messages", run_id)
-    workspace = workspace_root / run_id
+    project = db.get_project(run["project_id"])
+    workspace = workspace_root / "projects" / project["workspace_key"]
 
     assert run["status"] == "completed"
     assert len(agents) == 2
@@ -89,7 +93,12 @@ def test_manager_runs_two_agents_in_parallel_and_evaluates(tmp_path, monkeypatch
 
 
 def test_workspace_rejects_other_agents_overwriting_owned_file(tmp_path):
-    workspace = Workspace(tmp_path)
+    monkeypatch = __import__("pytest").MonkeyPatch()
+    monkeypatch.setattr(db, "settings", SimpleNamespace(database_path=tmp_path / "ownership.db"))
+    db.initialize()
+    project_id = db.create_project("Ownership test")
+    run_id = db.create_run("Create a shared file for ownership test.", project_id)
+    workspace = Workspace(tmp_path / "project", project_id=project_id, run_id=run_id)
     workspace.write_file("shared.py", "value = 1\n", owner_id="agent-a")
     try:
         workspace.write_file("shared.py", "value = 2\n", owner_id="agent-b")
@@ -98,6 +107,7 @@ def test_workspace_rejects_other_agents_overwriting_owned_file(tmp_path):
     else:
         raise AssertionError("A second agent must not overwrite a file owned by another agent.")
     assert workspace.read_file("shared.py") == "value = 1\n"
+    monkeypatch.undo()
 
 
 
@@ -125,7 +135,11 @@ def test_failed_agent_task_is_retried_once(tmp_path, monkeypatch):
             if count == 1:
                 raise RuntimeError("temporary simulated failure")
             filename = "arithmetic.py" if task["title"] == "Implement arithmetic" else "calculator.py"
-            Workspace(workspace_root / run_id).write_file(filename, "# generated\n", owner_id=agent["id"])
+            run = db.get("runs", run_id)
+            project = db.get_project(run["project_id"])
+            Workspace(workspace_root / "projects" / project["workspace_key"],
+                      project_id=run["project_id"], run_id=run_id).write_file(
+                          filename, "# generated\n", owner_id=agent["id"])
             return f"Created {filename} on attempt {count}"
 
     orchestrator = Orchestrator(provider=DemoProvider(), runtime=FlakyRuntime(), max_workers=2, max_retries=1)
