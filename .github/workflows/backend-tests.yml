@@ -21,3 +21,5 @@ jobs:
         run: python -m pip install -e ".[dev]"
       - name: Run tests
         run: pytest -q
+      - name: Run deterministic real-runtime demonstration
+        run: python examples/end_to_end_demo.py
