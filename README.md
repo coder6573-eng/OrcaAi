@@ -1,49 +1,39 @@
 # Orca AI
 
-Orca AI is an intelligent engineering command center for a dynamic multi-agent software engineering system. A permanent Main Agent Manager analyzes development requests, creates task-specific specialist agents, delegates work and coordinates collaboration.
+Orca AI is a dynamic multi-agent software engineering system coordinated by a permanent Main Agent Manager.
 
-## Frontend preview
+## Frontend
 
-The current UI is a dependency-free, responsive frontend preview built with HTML, CSS and vanilla JavaScript.
+The dependency-free frontend uses HTML, CSS and vanilla JavaScript and consumes the real backend API documented in `backend/API.md`.
 
 ### Run locally
 
-From the repository root, start a static file server:
+1. Start the backend from the repository root:
+   ```bash
+   python -m pip install -e ".[dev]"
+   uvicorn backend.api:app --host 0.0.0.0 --port 8000
+   ```
+2. In another terminal, serve the frontend:
+   ```bash
+   python -m http.server 8080
+   ```
+3. Open `http://localhost:8080`, then use Settings to confirm the backend URL if needed.
+4. On a phone using the same Wi-Fi, use the laptop's LAN IP with port `8000` as the API base URL. Configure the backend's allowed CORS origins or serve the UI and API behind a same-origin reverse proxy.
 
-```bash
-python -m http.server 8000
-```
+### Current behavior
 
-Then open `http://localhost:8000`. No package installation or build step is required. Google Fonts are loaded remotely; CSS font fallbacks are provided.
+- Start a real run through `POST /api/runs`.
+- Reconnect to a known run ID.
+- Poll actual run, agent, task and collaboration-message records.
+- Derive communication links from actual addressed messages.
+- Request cancellation through the backend.
+- Show explicit empty/unavailable states for project and file views because those APIs are not currently exposed.
 
-### Current screens and interactions
-
-- Command center overview with project progress, activity, agent roster and priority tasks
-- Navigation structure for projects, tasks, agents, activity, agent network, files and settings
-- Agent detail dialog with role, assignment, status and assigned files
-- Responsive sidebar navigation for smaller screens
-- Dark and light theme toggle
-- Preview notice and explicit disconnected-runtime state
-
-**Important:** This is a local preview. Dashboard metrics and records are illustrative sample data in `app.js`; they are not connected to a backend and must not be interpreted as live agent execution.
+**No sample or demo data is included.** If the backend is unreachable, the interface reports the connection error instead of inventing workspace activity. Task progress percentages are intentionally omitted because the backend does not currently provide a measured progress field.
 
 ## Frontend structure
 
-```
-.
-├── index.html
-├── styles.css
-├── app.js
-└── docs/
-    └── FRONTEND_API_CONTRACT.md
-```
-
-## Backend integration
-
-The frontend is designed around dynamic data. It does not assume a fixed list of agents or fixed specialist roles. Proposed read models, event-stream envelope, lifecycle states and integration questions are documented in [docs/FRONTEND_API_CONTRACT.md](docs/FRONTEND_API_CONTRACT.md).
-
-The Main Agent Manager and runtime remain the source of truth for agent lifecycle, task state, messages, project state and file ownership. UI commands will not be represented as successful until corresponding backend endpoints exist and confirm the operation.
-
-## Development
-
-Keep frontend presentation and API adapters modular as the application grows. Avoid adding dependencies without a clear need. Use a dedicated feature branch and submit changes through pull requests.
+- `index.html` — application shell and dialogs
+- `styles.css` — responsive mobile-first visual system
+- `app.js` — API client, polling and backend-driven rendering
+- `docs/FRONTEND_API_CONTRACT.md` — endpoint mapping and integration gaps
