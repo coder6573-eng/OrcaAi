@@ -85,6 +85,8 @@ class Orchestrator:
             {"role": "user", "content": request},
         ])
         plan = self._extract_json(response.get("content") or "")
+        run_record = db.get("runs", run_id) or {}
+        plan["request_revision"] = run_record.get("request_revision", 1)
         agent_ids, task_ids = db.save_plan(run_id, plan)
         plan["agent_ids"], plan["task_ids"] = agent_ids, task_ids
         db.update("runs", run_id, plan_json=json.dumps(plan), status="running")
@@ -184,13 +186,29 @@ class Orchestrator:
         evaluation.setdefault("issues", [])
         return evaluation
 
-    def run(self, run_id: str, request: str) -> None:
+    def run(self, run_id: str, request: str, await_approval: bool = False, approved: bool = False) -> None:
         control = _control(run_id)
         _emit(run_id, "run_started", request=request)
         try:
             self._wait_for_control(run_id, control)
-            plan = self.plan(run_id, request)
-            pending = {task["id"]: task for task in db.list_for_run("tasks", run_id)}
+            if approved:
+                run_record = db.get("runs", run_id)
+                if not run_record or run_record.get("status") not in {"running", "paused"} or not run_record.get("plan_json"):
+                    raise ValueError("A persisted plan awaiting approval is required.")
+                plan = json.loads(run_record["plan_json"])
+                _emit(run_id, "plan_approved", request_revision=run_record.get("request_revision", 1))
+            else:
+                plan = self.plan(run_id, request)
+                if await_approval:
+                    if control["cancel"].is_set():
+                        raise InterruptedError("Run cancelled during planning.")
+                    db.update("runs", run_id, status="awaiting_approval")
+                    _emit(run_id, "plan_awaiting_approval", request_revision=plan.get("request_revision", 1))
+                    return
+                db.update("runs", run_id, status="running")
+                _emit(run_id, "plan_auto_approved")
+            pending = {task["id"]: task for task in db.list_for_run("tasks", run_id)
+                       if task["status"] != "superseded"}
             completed_titles: set[str] = set()
             results: dict[str, str] = {}
             with ThreadPoolExecutor(max_workers=self.max_workers, thread_name_prefix="orca-agent") as pool:
