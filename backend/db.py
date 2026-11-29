@@ -277,3 +277,105 @@ def get_run_project_id(run_id: str) -> str | None:
     with _lock, connect() as conn:
         row = conn.execute("SELECT project_id FROM runs WHERE id=?", (run_id,)).fetchone()
     return row["project_id"] if row else None
+
+
+
+def save_plan(run_id: str, plan: dict[str, Any]) -> tuple[dict[str, str], dict[str, str]]:
+    """Persist validated plan rows atomically so invalid plans leave no partial agents/tasks."""
+    agents, tasks = plan.get("agents", []), plan.get("tasks", [])
+    if not agents or not tasks:
+        raise ValueError("A plan must contain agents and tasks.")
+    agent_ids: dict[str, str] = {}
+    task_ids: dict[str, str] = {}
+    for agent in agents:
+        for key in ("name", "role", "expertise", "instructions"):
+            if not isinstance(agent.get(key), str) or not agent[key].strip():
+                raise ValueError(f"Invalid agent definition: missing {key}.")
+        if agent["name"] in agent_ids:
+            raise ValueError(f"Duplicate agent name: {agent['name']}")
+        agent_ids[agent["name"]] = str(uuid.uuid4())
+    for task in tasks:
+        if task.get("agent") not in agent_ids:
+            raise ValueError(f"Task references unknown agent: {task.get('agent')}")
+        if not isinstance(task.get("title"), str) or not task["title"].strip():
+            raise ValueError("Every task requires a non-empty title.")
+        if not isinstance(task.get("description"), str) or not task["description"].strip():
+            raise ValueError(f"Task {task['title']} requires a description.")
+        if task["title"] in task_ids:
+            raise ValueError(f"Duplicate task title: {task['title']}")
+        task_ids[task["title"]] = str(uuid.uuid4())
+    titles = set(task_ids)
+    graph: dict[str, list[str]] = {}
+    for task in tasks:
+        dependencies = task.get("depends_on", [])
+        if not isinstance(dependencies, list) or any(not isinstance(dep, str) for dep in dependencies):
+            raise ValueError(f"Invalid dependencies for task {task['title']}.")
+        if len(dependencies) != len(set(dependencies)) or task["title"] in dependencies:
+            raise ValueError(f"Invalid duplicate/self dependency for task {task['title']}.")
+        unknown = set(dependencies) - titles
+        if unknown:
+            raise ValueError(f"Unknown dependencies for {task['title']}: {sorted(unknown)}")
+        graph[task["title"]] = dependencies
+    visiting, visited = set(), set()
+
+    def visit(title: str) -> None:
+        if title in visiting:
+            raise ValueError("Task dependency cycle detected.")
+        if title in visited:
+            return
+        visiting.add(title)
+        for dependency in graph[title]:
+            visit(dependency)
+        visiting.remove(title)
+        visited.add(title)
+
+    for title in graph:
+        visit(title)
+
+    stamp = now()
+    with _lock, connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        for agent in agents:
+            conn.execute("""INSERT INTO agents(id,run_id,name,role,expertise,instructions,status,created_at,updated_at)
+                            VALUES(?,?,?,?,?,?,?,?,?)""",
+                         (agent_ids[agent["name"]], run_id, agent["name"], agent["role"],
+                          agent["expertise"], agent["instructions"], "created", stamp, stamp))
+        for task in tasks:
+            conn.execute("""INSERT INTO tasks(id,run_id,title,description,status,agent_id,depends_on,
+                            max_attempts,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)""",
+                         (task_ids[task["title"]], run_id, task["title"], task["description"],
+                          "pending", agent_ids[task["agent"]], json.dumps(graph[task["title"]]),
+                          max(1, min(int(task.get("max_attempts", 2)), 5)), stamp, stamp))
+        conn.execute("UPDATE runs SET status='running',plan_json=?,updated_at=? WHERE id=?",
+                     (json.dumps(plan), stamp, run_id))
+    return agent_ids, task_ids
+
+
+def append_event(run_id: str, event_type: str, payload: dict[str, Any]) -> int:
+    with _lock, connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        sequence = conn.execute("SELECT COALESCE(MAX(sequence),0)+1 FROM run_events WHERE run_id=?",
+                                (run_id,)).fetchone()[0]
+        cursor = conn.execute(
+            "INSERT INTO run_events(run_id,sequence,event_type,payload,created_at) VALUES(?,?,?,?,?)",
+            (run_id, sequence, event_type, json.dumps(payload, default=str), now()))
+        return int(sequence)
+
+
+def recover_interrupted_runs() -> int:
+    """Mark non-resumable in-flight work as interrupted after a process restart."""
+    stamp = now()
+    with _lock, connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        rows = conn.execute("SELECT id FROM runs WHERE status IN ('planning','running','paused')").fetchall()
+        run_ids = [row["id"] for row in rows]
+        for run_id in run_ids:
+            conn.execute("UPDATE tasks SET status='failed',error='Backend restarted during task execution',updated_at=? WHERE run_id=? AND status='running'",
+                         (stamp, run_id))
+            conn.execute("UPDATE tasks SET status='cancelled',error='Run interrupted by backend restart',updated_at=? WHERE run_id=? AND status='pending'",
+                         (stamp, run_id))
+            conn.execute("UPDATE agents SET status='interrupted',updated_at=? WHERE run_id=? AND status IN ('created','working','idle')",
+                         (stamp, run_id))
+            conn.execute("UPDATE runs SET status='failed',error='Backend restarted; resume manually with a new run',updated_at=? WHERE id=?",
+                         (stamp, run_id))
+    return len(run_ids)
