@@ -182,7 +182,9 @@ class Orchestrator:
             # The Manager receives a filesystem manifest from the actual run workspace,
             # not just agent claims, before approving the integrated result.
             from backend.workspace import Workspace
-            plan["workspace_files"] = Workspace(self.runtime.workspace.root / run_id).list_files()
+            runtime_workspace = getattr(self.runtime, "workspace", None)
+            workspace_root = runtime_workspace.root if runtime_workspace is not None else settings.workspace_root
+            plan["workspace_files"] = Workspace(workspace_root / run_id).list_files()
             evaluation = self.evaluate(request, plan)
             report = {"summary": plan.get("summary", ""), "evaluation": evaluation,
                       "tasks": db.list_for_run("tasks", run_id), "agents": db.list_for_run("agents", run_id)}
