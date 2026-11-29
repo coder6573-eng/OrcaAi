@@ -1,0 +1,22 @@
+name: Frontend checks
+on:
+  push:
+    branches: [features/core-features]
+  pull_request:
+    branches: [main]
+jobs:
+  frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Check JavaScript syntax
+        run: node --check app.js
+      - name: Verify frontend entry points
+        run: |
+          test -s index.html
+          test -s styles.css
+          grep -q 'app.js' index.html
+          grep -q 'styles.css' index.html
