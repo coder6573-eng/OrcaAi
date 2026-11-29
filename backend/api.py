@@ -303,7 +303,7 @@ def read_run_file(run_id: str, file_path: str):
     run = db.get("runs", run_id)
     if not run:
         raise HTTPException(404, "Run not found.")
-    root = workspace_root_for_run(run_id, run.get("project_id"))
+    root = workspace_root_for_run(run_id, run.get("project_id"), settings.workspace_root)
     try:
         return {"path": file_path, "content": Workspace(root).read_file(file_path)}
     except WorkspaceError as exc:
