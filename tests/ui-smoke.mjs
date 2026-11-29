@@ -26,7 +26,7 @@ try {
     assert.equal(await page.locator("#project-dialog").evaluate(el => el.open), true);
     const dialogWidth = await page.locator("#project-dialog").evaluate(el => el.getBoundingClientRect().width);
     assert.ok(dialogWidth <= width, `Project dialog overflow at ${width}px: ${dialogWidth}px`);
-    await page.locator('[data-close="project-dialog"]').click();
+    await page.getByRole("button", { name: "Cancel" }).click();
 
     const dimensions = await page.evaluate(() => ({
       viewport: window.innerWidth,
