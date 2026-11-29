@@ -39,6 +39,11 @@ All displayed projects, runs, plans, agents, tasks, messages, events and files c
 backend records or the actual workspace. Empty/error states must reflect API responses; no sample data.
 The event endpoint is persisted polling, not SSE/WebSocket.
 
+## CORS / mobile networking
+The backend exposes an exact-origin allowlist configured with `ORCA_CORS_ORIGINS`.
+For a LAN-hosted frontend, include its full origin (scheme, host and port); the browser API
+base URL must point to the backend host reachable from the phone.
+
 ## Mobile
 Plan review, request editing and lifecycle actions must fit narrow screens. Use stacked cards,
 touch-friendly controls, wrapping long IDs, and no horizontal overflow. Validate at 360px, 390px,

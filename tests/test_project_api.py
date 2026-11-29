@@ -182,3 +182,13 @@ def test_archived_project_rejects_new_requests_and_preserves_history(client):
         "request": "A different sufficiently long request"
     }).status_code == 409
     assert client.get(f"/api/projects/{project['id']}/runs").json()[0]["id"] == run_id
+
+
+def test_cors_preflight_allows_configured_development_frontend(client):
+    response = client.options("/api/projects", headers={
+        "Origin": "http://localhost:4319",
+        "Access-Control-Request-Method": "POST",
+        "Access-Control-Request-Headers": "content-type",
+    })
+    assert response.status_code == 200
+    assert response.headers["access-control-allow-origin"] == "http://localhost:4319"

@@ -71,3 +71,11 @@ The Main Manager generates and persists the plan before execution. The request r
 previous plan's agent/task records and retains them for history. Reject is terminal. Pause is
 cooperative: an in-flight provider/tool call is allowed to finish before the scheduler pauses.
 Cancellation is cooperative. Lifecycle events are persisted in SQLite. Schema changes are additive.
+
+
+## Browser and mobile frontend origins
+Set `ORCA_CORS_ORIGINS` to a comma-separated allowlist of exact frontend origins.
+The development default permits `http://localhost:4319` and `http://127.0.0.1:4319`.
+For a phone connecting to a laptop-hosted frontend, include the laptop LAN origin
+(e.g. `http://192.168.1.20:4319`) and configure the frontend API base URL to the laptop's
+backend address. Do not use a wildcard origin for credentialed requests.

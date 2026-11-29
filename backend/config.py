@@ -20,6 +20,12 @@ class Settings:
     enable_commands: bool = os.getenv("ORCA_ENABLE_COMMANDS", "false").lower() == "true"
     host: str = os.getenv("ORCA_HOST", "127.0.0.1")
     port: int = int(os.getenv("ORCA_PORT", "8000"))
+    cors_origins: tuple[str, ...] = tuple(
+        origin.strip() for origin in os.getenv(
+            "ORCA_CORS_ORIGINS",
+            "http://localhost:4319,http://127.0.0.1:4319"
+        ).split(",") if origin.strip()
+    )
 
 
 settings = Settings()
