@@ -219,7 +219,8 @@ class Orchestrator:
                             errors.append(exc)
                             control["cancel"].set()
                     if errors:
-                        raise errors[0]
+                        substantive = [error for error in errors if not isinstance(error, InterruptedError)]
+                        raise (substantive or errors)[0]
             self._wait_for_control(run_id, control)
             run = db.get("runs", run_id)
             project = db.get_project(run["project_id"])
