@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import inspect
 import json
 import re
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Any
 
@@ -10,25 +12,51 @@ from backend import db
 from backend.agents import AgentRuntime
 from backend.config import settings
 from backend.providers import OpenAICompatibleProvider
+from backend.workspace import Workspace
 
 PLANNER_SYSTEM = """You are the permanent Orca AI Main Agent Manager.
 Analyze the development request and create a concrete execution plan.
 Create expertise for this request dynamically; do not select from a fixed profession list.
 Return ONLY JSON:
 {"summary":"...","agents":[{"name":"...","role":"...","expertise":"...","instructions":"..."}],
-"tasks":[{"title":"...","description":"...","agent":"exact agent name","depends_on":["earlier task title"]}]}
-Every task must reference an agent. Prefer independent tasks for separate agents, then an integration/verification task with explicit dependencies.
+"tasks":[{"title":"...","description":"...","agent":"exact agent name","depends_on":["earlier task title"],"max_attempts":2}]}
+Every task must reference an agent. Prefer independent tasks for separate agents, then integration/verification tasks with explicit dependencies.
 Do not invent repository facts."""
 
-_cancel_events: dict[str, threading.Event] = {}
-_cancel_lock = threading.Lock()
+_controls: dict[str, dict[str, threading.Event]] = {}
+_control_lock = threading.RLock()
+
+
+def _control(run_id: str) -> dict[str, threading.Event]:
+    with _control_lock:
+        return _controls.setdefault(run_id, {"cancel": threading.Event(), "pause": threading.Event()})
 
 
 def request_cancel(run_id: str) -> bool:
-    with _cancel_lock:
-        event = _cancel_events.setdefault(run_id, threading.Event())
-        event.set()
-        return True
+    _control(run_id)["cancel"].set()
+    db.append_event(run_id, "cancellation_requested", {})
+    return True
+
+
+def request_pause(run_id: str) -> bool:
+    _control(run_id)["pause"].set()
+    db.update("runs", run_id, pause_requested=1, status="paused")
+    db.append_event(run_id, "pause_requested", {})
+    return True
+
+
+def request_resume(run_id: str) -> bool:
+    control = _control(run_id)
+    if control["cancel"].is_set():
+        return False
+    control["pause"].clear()
+    db.update("runs", run_id, pause_requested=0, status="running")
+    db.append_event(run_id, "resumed", {})
+    return True
+
+
+def _emit(run_id: str, event_type: str, **payload: Any) -> None:
+    db.append_event(run_id, event_type, payload)
 
 
 class Orchestrator:
@@ -37,8 +65,8 @@ class Orchestrator:
                  max_retries: int = 1):
         self.provider = provider or OpenAICompatibleProvider()
         self.runtime = runtime or AgentRuntime(self.provider)
-        self.max_workers = max_workers or min(settings.max_agents, 8)
-        self.max_retries = max(0, max_retries)
+        self.max_workers = max(1, min(max_workers or settings.max_agents, settings.max_agents, 8))
+        self.max_retries = max(0, min(max_retries, 4))
 
     @staticmethod
     def _extract_json(content: str) -> dict[str, Any]:
@@ -46,7 +74,10 @@ class Orchestrator:
         start, end = cleaned.find("{"), cleaned.rfind("}")
         if start < 0 or end <= start:
             raise ValueError("Manager did not return a JSON object.")
-        return json.loads(cleaned[start:end + 1])
+        parsed = json.loads(cleaned[start:end + 1])
+        if not isinstance(parsed, dict):
+            raise ValueError("Manager response must be a JSON object.")
+        return parsed
 
     def plan(self, run_id: str, request: str) -> dict[str, Any]:
         response = self.provider.chat([
@@ -54,84 +85,96 @@ class Orchestrator:
             {"role": "user", "content": request},
         ])
         plan = self._extract_json(response.get("content") or "")
-        agents, tasks = plan.get("agents", []), plan.get("tasks", [])
-        if not agents or not tasks:
-            raise ValueError("A development plan must create at least one agent and one task.")
-        if len(agents) > settings.max_agents:
-            raise ValueError(f"Planner proposed {len(agents)} agents; maximum is {settings.max_agents}.")
-        agent_ids: dict[str, str] = {}
-        for item in agents:
-            for key in ("name", "role", "expertise", "instructions"):
-                if not isinstance(item.get(key), str) or not item[key].strip():
-                    raise ValueError(f"Invalid agent definition: missing {key}.")
-            if item["name"] in agent_ids:
-                raise ValueError(f"Duplicate agent name: {item['name']}")
-            agent_ids[item["name"]] = db.create_agent(run_id, item)
-        task_ids: dict[str, str] = {}
-        for item in tasks:
-            if item.get("agent") not in agent_ids:
-                raise ValueError(f"Task references unknown agent: {item.get('agent')}")
-            if not item.get("title") or not item.get("description"):
-                raise ValueError("Every task requires a title and description.")
-            if item["title"] in task_ids:
-                raise ValueError(f"Duplicate task title: {item['title']}")
-            task_ids[item["title"]] = db.create_task(run_id, item, agent_ids[item["agent"]])
-        known_titles = set(task_ids)
-        for item in tasks:
-            unknown = set(item.get("depends_on", [])) - known_titles
-            if unknown:
-                raise ValueError(f"Unknown task dependencies: {sorted(unknown)}")
+        agent_ids, task_ids = db.save_plan(run_id, plan)
         plan["agent_ids"], plan["task_ids"] = agent_ids, task_ids
         db.update("runs", run_id, plan_json=json.dumps(plan), status="running")
+        _emit(run_id, "plan_created", agents=len(agent_ids), tasks=len(task_ids), summary=plan.get("summary", ""))
+        for agent in db.list_for_run("agents", run_id):
+            _emit(run_id, "agent_created", agent_id=agent["id"], name=agent["name"], role=agent["role"])
+        for task in db.list_for_run("tasks", run_id):
+            _emit(run_id, "task_created", task_id=task["id"], title=task["title"], agent_id=task["agent_id"])
         return plan
 
-    def _execute_one(self, run_id: str, task: dict[str, Any], cancel: threading.Event) -> tuple[str, str]:
+    @staticmethod
+    def _wait_for_control(run_id: str, control: dict[str, threading.Event]) -> None:
+        while control["pause"].is_set():
+            if control["cancel"].is_set():
+                raise InterruptedError("Run cancelled while paused.")
+            db.update("runs", run_id, status="paused", pause_requested=1)
+            time.sleep(0.1)
+        if control["cancel"].is_set():
+            raise InterruptedError("Run cancellation requested.")
+        run = db.get("runs", run_id)
+        if run and run.get("pause_requested"):
+            db.update("runs", run_id, status="paused")
+            control["pause"].set()
+            return Orchestrator._wait_for_control(run_id, control)
+
+    def _execute_runtime(self, run_id: str, agent: dict[str, Any], task: dict[str, Any],
+                         control: dict[str, threading.Event]) -> str:
+        execute = self.runtime.execute
+        parameters = inspect.signature(execute).parameters
+        kwargs = {}
+        if "cancel_event" in parameters:
+            kwargs["cancel_event"] = control["cancel"]
+        if "pause_event" in parameters:
+            kwargs["pause_event"] = control["pause"]
+        return execute(run_id, agent, task, **kwargs)
+
+    def _execute_one(self, run_id: str, task: dict[str, Any],
+                     control: dict[str, threading.Event]) -> tuple[str, str]:
         agent = db.get("agents", task["agent_id"])
         if agent is None:
             raise RuntimeError(f"Assigned agent not found: {task['agent_id']}")
-        last_error = ""
-        for attempt in range(self.max_retries + 1):
-            if cancel.is_set():
-                raise InterruptedError("Run cancellation requested.")
-            db.update("tasks", task["id"], status="running", error=None)
+        max_attempts = min(max(1, int(task.get("max_attempts", self.max_retries + 1))), 5)
+        for attempt in range(max_attempts):
+            self._wait_for_control(run_id, control)
+            db.update("tasks", task["id"], status="running", error=None, attempts=attempt + 1)
             db.update("agents", agent["id"], status="working")
             db.add_message(run_id, "manager", agent["id"], "task_assignment",
-                           f"Assigned task: {task['title']} (attempt {attempt + 1})")
+                           f"Assigned task: {task['title']} (attempt {attempt + 1}/{max_attempts})")
+            _emit(run_id, "task_started", task_id=task["id"], agent_id=agent["id"], attempt=attempt + 1)
             try:
-                result = self.runtime.execute(run_id, agent, task)
-                if cancel.is_set():
-                    raise InterruptedError("Run cancellation requested.")
+                result = self._execute_runtime(run_id, agent, task, control)
+                self._wait_for_control(run_id, control)
                 db.update("tasks", task["id"], status="completed", result=result, error=None)
                 db.update("agents", agent["id"], status="idle")
                 db.add_message(run_id, agent["id"], None, "task_result", result)
+                _emit(run_id, "task_completed", task_id=task["id"], agent_id=agent["id"], result=result)
                 return task["title"], result
             except InterruptedError:
-                db.update("tasks", task["id"], status="cancelled")
+                db.update("tasks", task["id"], status="cancelled", error="Cancelled")
                 db.update("agents", agent["id"], status="cancelled")
+                _emit(run_id, "task_cancelled", task_id=task["id"], agent_id=agent["id"])
                 raise
             except Exception as exc:
-                last_error = str(exc)
-                db.add_message(run_id, agent["id"], "manager", "task_retry" if attempt < self.max_retries else "task_failure",
-                               f"{task['title']}: {last_error}")
-                if attempt >= self.max_retries:
-                    db.update("tasks", task["id"], status="failed", error=last_error)
+                db.add_message(run_id, agent["id"], "manager",
+                               "task_retry" if attempt + 1 < max_attempts else "task_failure",
+                               f"{task['title']}: {exc}")
+                _emit(run_id, "task_attempt_failed", task_id=task["id"], attempt=attempt + 1,
+                      retrying=attempt + 1 < max_attempts, error=str(exc))
+                if attempt + 1 >= max_attempts:
+                    db.update("tasks", task["id"], status="failed", error=str(exc))
                     db.update("agents", agent["id"], status="failed")
+                    _emit(run_id, "task_failed", task_id=task["id"], agent_id=agent["id"], error=str(exc))
                     raise
-        raise RuntimeError(last_error)
+        raise RuntimeError("Task exhausted its retry budget.")
 
     def evaluate(self, request: str, plan: dict[str, Any]) -> dict[str, Any]:
-        task_rows = plan.get("task_results", [])
         response = self.provider.chat([
             {"role": "system", "content": (
-                "You are the Orca Main Manager's independent integration reviewer. "
-                "Judge whether the requested development work is complete based on task reports. "
-                "Return ONLY JSON: {\"approved\":true|false,\"summary\":\"...\","
-                "\"checks\":[\"...\"],\"issues\":[\"...\"]}. Do not claim tests ran unless reports say so."
+                "You are the Orca Main Manager's independent integration reviewer. Inspect the task reports "
+                "and actual workspace file contents. Approve only if the requested result is coherent and "
+                "the evidence supports completion. Return ONLY JSON: "
+                "{\"approved\":true|false,\"summary\":\"...\",\"checks\":[...],\"issues\":[...]}. "
+                "Never claim tests ran unless evidence says so."
             )},
-            {"role": "user", "content": json.dumps({"request": request, "plan": plan.get("summary"),
-                                                    "task_results": task_rows,
-                                                    "workspace_files": plan.get("workspace_files", []),
-                                                    "workspace_snapshot": plan.get("workspace_snapshot", {})})},
+            {"role": "user", "content": json.dumps({
+                "request": request, "plan": plan.get("summary"),
+                "task_results": plan.get("task_results", []),
+                "workspace_files": plan.get("workspace_files", []),
+                "workspace_snapshot": plan.get("workspace_snapshot", {})
+            })},
         ])
         evaluation = self._extract_json(response.get("content") or "")
         if not isinstance(evaluation.get("approved"), bool):
@@ -142,31 +185,28 @@ class Orchestrator:
         return evaluation
 
     def run(self, run_id: str, request: str) -> None:
-        cancel = threading.Event()
-        with _cancel_lock:
-            cancel = _cancel_events.setdefault(run_id, cancel)
+        control = _control(run_id)
+        _emit(run_id, "run_started", request=request)
         try:
-            if cancel.is_set():
-                raise InterruptedError("Run cancelled before execution started.")
+            self._wait_for_control(run_id, control)
             plan = self.plan(run_id, request)
             pending = {task["id"]: task for task in db.list_for_run("tasks", run_id)}
             completed_titles: set[str] = set()
             results: dict[str, str] = {}
             with ThreadPoolExecutor(max_workers=self.max_workers, thread_name_prefix="orca-agent") as pool:
                 while pending:
-                    if cancel.is_set():
-                        raise InterruptedError("Run cancelled by user.")
+                    self._wait_for_control(run_id, control)
                     ready = [task for task in pending.values()
                              if all(dep in completed_titles for dep in task["depends_on"])]
                     if not ready:
-                        raise RuntimeError("Task dependency cycle or unresolved dependency detected.")
-                    # Avoid running two tasks assigned to the same agent at once.
+                        unresolved = {task["title"]: task["depends_on"] for task in pending.values()}
+                        raise RuntimeError(f"No runnable tasks; unresolved dependency graph: {unresolved}")
                     batch, used_agents = [], set()
                     for task in ready:
                         if task["agent_id"] not in used_agents:
                             batch.append(task)
                             used_agents.add(task["agent_id"])
-                    futures = {pool.submit(self._execute_one, run_id, task, cancel): task for task in batch}
+                    futures = {pool.submit(self._execute_one, run_id, task, control): task for task in batch}
                     errors: list[BaseException] = []
                     for future in as_completed(futures):
                         task = futures[future]
@@ -174,43 +214,57 @@ class Orchestrator:
                             title, result = future.result()
                             completed_titles.add(title)
                             results[title] = result
-                            del pending[task["id"]]
+                            pending.pop(task["id"], None)
                         except BaseException as exc:
                             errors.append(exc)
-                            cancel.set()
+                            control["cancel"].set()
                     if errors:
                         raise errors[0]
-            plan["task_results"] = [{"title": title, "result": value} for title, value in results.items()]
-            # The Manager receives a filesystem manifest from the actual run workspace,
-            # not just agent claims, before approving the integrated result.
-            from backend.workspace import Workspace
-            runtime_workspace = getattr(self.runtime, "workspace", None)
-            workspace_root = runtime_workspace.root if runtime_workspace is not None else settings.workspace_root
-            verified_workspace = Workspace(workspace_root / run_id)
-            plan["workspace_files"] = verified_workspace.list_files()
-            plan["workspace_snapshot"] = {
-                path: verified_workspace.read_file(path)[:8000]
-                for path in plan["workspace_files"][:20]
-            }
+            self._wait_for_control(run_id, control)
+            run = db.get("runs", run_id)
+            project = db.get_project(run["project_id"])
+            workspace = Workspace(settings.workspace_root / "projects" / project["workspace_key"],
+                                  project_id=run["project_id"], run_id=run_id)
+            plan["task_results"] = [{"title": title, "result": result} for title, result in results.items()]
+            plan["workspace_files"] = workspace.list_files()
+            plan["workspace_snapshot"] = {path: workspace.read_file(path)[:8000]
+                                          for path in plan["workspace_files"][:30]}
             evaluation = self.evaluate(request, plan)
             report = {"summary": plan.get("summary", ""), "evaluation": evaluation,
-                      "tasks": db.list_for_run("tasks", run_id), "agents": db.list_for_run("agents", run_id)}
-            if not evaluation["approved"]:
-                db.update("runs", run_id, status="failed", result=json.dumps(report),
-                          error="Manager evaluation did not approve the integrated result.")
-            else:
+                      "workspace_files": plan["workspace_files"],
+                      "tasks": db.list_for_run("tasks", run_id),
+                      "agents": db.list_for_run("agents", run_id)}
+            if evaluation["approved"]:
+                for agent in db.list_for_run("agents", run_id):
+                    if agent["status"] == "idle":
+                        db.update("agents", agent["id"], status="completed")
                 db.update("runs", run_id, status="completed", result=json.dumps(report), error=None)
+                _emit(run_id, "manager_evaluation", evaluation=evaluation)
+                _emit(run_id, "run_completed", result=report)
+            else:
+                db.update("runs", run_id, status="failed", result=json.dumps(report),
+                          error="Manager evaluation rejected the integrated result.")
+                _emit(run_id, "manager_evaluation", evaluation=evaluation)
+                _emit(run_id, "run_failed", error="Manager evaluation rejected the integrated result.")
         except InterruptedError as exc:
             for task in db.list_for_run("tasks", run_id):
                 if task["status"] in {"pending", "running"}:
                     db.update("tasks", task["id"], status="cancelled", error=str(exc))
             for agent in db.list_for_run("agents", run_id):
-                if agent["status"] in {"idle", "working"}:
+                if agent["status"] in {"created", "idle", "working"}:
                     db.update("agents", agent["id"], status="cancelled")
-            db.update("runs", run_id, status="cancelled", error=str(exc))
+            db.update("runs", run_id, status="cancelled", error=str(exc), pause_requested=0)
+            _emit(run_id, "run_cancelled", reason=str(exc))
         except Exception as exc:
-            db.update("runs", run_id, status="failed", error=str(exc))
+            for task in db.list_for_run("tasks", run_id):
+                if task["status"] == "pending":
+                    db.update("tasks", task["id"], status="blocked", error="Blocked by another task failure.")
+            for agent in db.list_for_run("agents", run_id):
+                if agent["status"] in {"created", "idle", "working"}:
+                    db.update("agents", agent["id"], status="failed")
+            db.update("runs", run_id, status="failed", error=str(exc), pause_requested=0)
+            _emit(run_id, "run_failed", error=str(exc))
             raise
         finally:
-            with _cancel_lock:
-                _cancel_events.pop(run_id, None)
+            with _control_lock:
+                _controls.pop(run_id, None)
