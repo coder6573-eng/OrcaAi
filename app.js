@@ -192,5 +192,4 @@ async function saveApiSettings() {
   try{const health=await api("/health");$("#health-result").textContent=`Backend healthy · provider configured: ${health.provider_configured?"yes":"no"}`;toast("Backend address saved");}
   catch(error){$("#health-result").textContent="Connection failed: "+error.message;}
 }
-}
 bind(); shellStatus(); renderView("overview"); refreshRun(); startPolling();
