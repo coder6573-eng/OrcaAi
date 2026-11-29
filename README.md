@@ -4,36 +4,39 @@ Orca AI is a dynamic multi-agent software engineering system coordinated by a pe
 
 ## Frontend
 
-The dependency-free frontend uses HTML, CSS and vanilla JavaScript and consumes the real backend API documented in `backend/API.md`.
+The dependency-free frontend uses HTML, CSS and vanilla JavaScript. It consumes the V1 API contract in `backend/API.md` from the `features/core-features` integration branch.
 
 ### Run locally
 
-1. Start the backend from the repository root:
+1. Start the backend:
    ```bash
    python -m pip install -e ".[dev]"
    uvicorn backend.api:app --host 0.0.0.0 --port 8000
    ```
-2. In another terminal, serve the frontend:
+2. In another terminal, serve the frontend on the port allowed by the backend's default CORS configuration:
    ```bash
-   python -m http.server 8080
+   python -m http.server 4319 --bind 0.0.0.0
    ```
-3. Open `http://localhost:8080`, then use Settings to confirm the backend URL if needed.
-4. On a phone using the same Wi-Fi, use the laptop's LAN IP with port `8000` as the API base URL. Configure the backend's allowed CORS origins or serve the UI and API behind a same-origin reverse proxy.
+3. Open `http://localhost:4319`. Configure the API base URL in Settings if required.
+4. For phone access on the same Wi-Fi, use the laptop's LAN IP in both the frontend URL and API base URL. Add the exact frontend origin to `ORCA_CORS_ORIGINS`.
 
-### Current behavior
+### Current frontend capabilities
 
-- Start a real run through `POST /api/runs`.
-- Reconnect to a known run ID.
-- Poll actual run, agent, task and collaboration-message records.
-- Derive communication links from actual addressed messages.
-- Request cancellation through the backend.
-- Show explicit empty/unavailable states for project and file views because those APIs are not currently exposed.
+- Real project listing, creation, editing and archiving.
+- Project-scoped development request submission and request history.
+- Persisted Main Manager plan review, approval, rejection and pending-request editing.
+- Pause, resume and cancel controls using backend lifecycle routes.
+- Real agent/task/message/event records with polling.
+- Agent communication graph derived from persisted agent-to-agent messages.
+- Project workspace file manifests and actual file-content reads.
+- Explicit disconnected, loading, empty, unavailable and error states.
 
-**No sample or demo data is included.** If the backend is unreachable, the interface reports the connection error instead of inventing workspace activity. Task progress percentages are intentionally omitted because the backend does not currently provide a measured progress field.
+**No demo/sample records or inferred task progress are included.** The API currently has no numeric task-progress or Git diff endpoint; the UI displays real task states, workspace file manifests and file contents without fabricating either.
 
-## Frontend structure
+### Frontend files
 
-- `index.html` — application shell and dialogs
-- `styles.css` — responsive mobile-first visual system
-- `app.js` — API client, polling and backend-driven rendering
-- `docs/FRONTEND_API_CONTRACT.md` — endpoint mapping and integration gaps
+- `index.html` — application shell and responsive dialogs
+- `styles.css` — responsive layout and mobile navigation
+- `app.js` — backend client, polling and rendering
+- `docs/FRONTEND_API_CONTRACT.md` — API mapping, limitations and mobile setup
+- `tests/ui-smoke.mjs` — viewport smoke tests
