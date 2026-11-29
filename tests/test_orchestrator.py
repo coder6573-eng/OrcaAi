@@ -235,3 +235,48 @@ def test_dependency_cycle_is_rejected_before_partial_plan_persistence(tmp_path, 
         raise AssertionError("Dependency cycles must be rejected.")
     assert db.list_for_run("agents", run_id) == []
     assert db.list_for_run("tasks", run_id) == []
+
+
+
+def test_pause_and_resume_cooperatively_controls_active_agents(tmp_path, monkeypatch):
+    from backend.orchestrator import request_pause, request_resume
+
+    workspace_root = _configure_test_environment(tmp_path, monkeypatch)
+    request = "Build a small calculator with arithmetic and interface modules."
+    run_id = db.create_run(request)
+    started = threading.Event()
+    paused = threading.Event()
+    lock = threading.Lock()
+    count = {"value": 0}
+
+    class PausableRuntime:
+        def execute(self, run_id, agent, task, cancel_event=None, pause_event=None):
+            with lock:
+                count["value"] += 1
+                started.set()
+            while pause_event and pause_event.is_set():
+                paused.set()
+                if cancel_event and cancel_event.is_set():
+                    raise InterruptedError("Cancelled while paused.")
+                time.sleep(0.01)
+            run = db.get("runs", run_id)
+            project = db.get_project(run["project_id"])
+            filename = "arithmetic.py" if task["title"] == "Implement arithmetic" else "calculator.py"
+            Workspace(workspace_root / "projects" / project["workspace_key"],
+                      project_id=run["project_id"], run_id=run_id).write_file(
+                          filename, "# resumed\n", owner_id=agent["id"])
+            return f"Completed after resume: {filename}"
+
+    worker = threading.Thread(
+        target=Orchestrator(provider=DemoProvider(), runtime=PausableRuntime(), max_workers=2).run,
+        args=(run_id, request))
+    worker.start()
+    assert started.wait(timeout=3)
+    request_pause(run_id)
+    assert paused.wait(timeout=3)
+    assert db.get("runs", run_id)["status"] == "paused"
+    assert request_resume(run_id) is True
+    worker.join(timeout=5)
+
+    assert not worker.is_alive()
+    assert db.get("runs", run_id)["status"] == "completed"
