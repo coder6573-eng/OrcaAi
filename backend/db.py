@@ -31,12 +31,13 @@ def _columns(conn: sqlite3.Connection, table: str) -> set[str]:
 
 
 def initialize() -> None:
-    """Create current schema and apply additive, data-preserving SQLite migrations."""
+    """Create schema and apply additive, data-preserving migrations from prior Orca versions."""
     with _lock, connect() as conn:
         conn.executescript("""
         CREATE TABLE IF NOT EXISTS projects (
             id TEXT PRIMARY KEY, name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '',
-            workspace_key TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+            instructions TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'active',
+            workspace_key TEXT UNIQUE, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
         );
         CREATE TABLE IF NOT EXISTS runs (
             id TEXT PRIMARY KEY, request TEXT NOT NULL, status TEXT NOT NULL,
@@ -65,16 +66,31 @@ def initialize() -> None:
             created_at TEXT NOT NULL, UNIQUE(run_id, key)
         );
         """)
+        project_cols = _columns(conn, "projects")
+        if "instructions" not in project_cols:
+            conn.execute("ALTER TABLE projects ADD COLUMN instructions TEXT NOT NULL DEFAULT ''")
+        if "status" not in project_cols:
+            conn.execute("ALTER TABLE projects ADD COLUMN status TEXT NOT NULL DEFAULT 'active'")
+        if "workspace_key" not in project_cols:
+            conn.execute("ALTER TABLE projects ADD COLUMN workspace_key TEXT")
+        conn.execute("UPDATE projects SET workspace_key=id WHERE workspace_key IS NULL OR workspace_key=''")
+
         run_cols = _columns(conn, "runs")
-        if "project_id" not in run_cols:
-            conn.execute("ALTER TABLE runs ADD COLUMN project_id TEXT REFERENCES projects(id)")
-        if "pause_requested" not in run_cols:
-            conn.execute("ALTER TABLE runs ADD COLUMN pause_requested INTEGER NOT NULL DEFAULT 0")
+        for column, declaration in (
+            ("project_id", "TEXT REFERENCES projects(id)"),
+            ("pause_requested", "INTEGER NOT NULL DEFAULT 0"),
+            ("request_revision", "INTEGER NOT NULL DEFAULT 1"),
+        ):
+            if column not in run_cols:
+                conn.execute(f"ALTER TABLE runs ADD COLUMN {column} {declaration}")
         task_cols = _columns(conn, "tasks")
-        if "attempts" not in task_cols:
-            conn.execute("ALTER TABLE tasks ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0")
-        if "max_attempts" not in task_cols:
-            conn.execute("ALTER TABLE tasks ADD COLUMN max_attempts INTEGER NOT NULL DEFAULT 2")
+        for column, declaration in (
+            ("attempts", "INTEGER NOT NULL DEFAULT 0"),
+            ("max_attempts", "INTEGER NOT NULL DEFAULT 2"),
+        ):
+            if column not in task_cols:
+                conn.execute(f"ALTER TABLE tasks ADD COLUMN {column} {declaration}")
+
         conn.executescript("""
         CREATE TABLE IF NOT EXISTS file_ownership (
             project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
@@ -83,32 +99,50 @@ def initialize() -> None:
         );
         CREATE TABLE IF NOT EXISTS run_events (
             id INTEGER PRIMARY KEY AUTOINCREMENT, run_id TEXT NOT NULL REFERENCES runs(id),
-            sequence INTEGER NOT NULL, event_type TEXT NOT NULL, payload TEXT NOT NULL,
-            created_at TEXT NOT NULL, UNIQUE(run_id, sequence)
+            sequence INTEGER, event_type TEXT NOT NULL, payload TEXT NOT NULL DEFAULT '{}',
+            created_at TEXT NOT NULL
         );
         CREATE INDEX IF NOT EXISTS idx_runs_project ON runs(project_id, created_at);
         CREATE INDEX IF NOT EXISTS idx_tasks_run_status ON tasks(run_id, status);
-        CREATE INDEX IF NOT EXISTS idx_events_run_sequence ON run_events(run_id, sequence);
         """)
-        # Existing run data is preserved and assigned a dedicated project, so old run workspaces
-        # can be migrated without mixing unrelated historical runs.
+        event_cols = _columns(conn, "run_events")
+        if "sequence" not in event_cols:
+            conn.execute("ALTER TABLE run_events ADD COLUMN sequence INTEGER")
+        if "payload" not in event_cols:
+            conn.execute("ALTER TABLE run_events ADD COLUMN payload TEXT NOT NULL DEFAULT '{}'")
+            if "payload_json" in event_cols:
+                conn.execute("UPDATE run_events SET payload=payload_json")
+        # Backfill ordered sequence numbers for event tables created by the Core Features branch.
+        rows = conn.execute(
+            "SELECT id,run_id FROM run_events WHERE sequence IS NULL ORDER BY created_at,id"
+        ).fetchall()
+        counters: dict[str, int] = {}
+        for row in rows:
+            counters[row["run_id"]] = counters.get(row["run_id"], 0) + 1
+            conn.execute("UPDATE run_events SET sequence=? WHERE id=?",
+                         (counters[row["run_id"]], row["id"]))
+        conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_events_run_sequence ON run_events(run_id,sequence)")
+
+        # Existing runs are retained and assigned isolated project records when they had no project.
         rows = conn.execute("SELECT id FROM runs WHERE project_id IS NULL").fetchall()
         for row in rows:
-            project_id = str(uuid.uuid4())
-            stamp = now()
+            project_id, stamp = str(uuid.uuid4()), now()
             conn.execute(
-                "INSERT INTO projects(id,name,description,workspace_key,created_at,updated_at) VALUES(?,?,?,?,?,?)",
+                "INSERT INTO projects(id,name,description,instructions,status,workspace_key,created_at,updated_at) "
+                "VALUES(?,?,?,?,?,?,?,?)",
                 (project_id, "Migrated project", f"Workspace retained for legacy run {row['id']}",
-                 project_id, stamp, stamp))
+                 "", "active", project_id, stamp, stamp))
             conn.execute("UPDATE runs SET project_id=? WHERE id=?", (project_id, row["id"]))
 
 
-def create_project(name: str, description: str = "") -> str:
+def create_project(name: str, description: str = "", instructions: str = "") -> str:
     project_id, stamp = str(uuid.uuid4()), now()
     with _lock, connect() as conn:
         conn.execute(
-            "INSERT INTO projects(id,name,description,workspace_key,created_at,updated_at) VALUES(?,?,?,?,?,?)",
-            (project_id, name, description, project_id, stamp, stamp))
+            "INSERT INTO projects(id,name,description,instructions,status,workspace_key,created_at,updated_at) "
+            "VALUES(?,?,?,?,?,?,?,?)",
+            (project_id, name.strip(), description.strip(), instructions.strip(), "active",
+             project_id, stamp, stamp))
     return project_id
 
 
@@ -118,21 +152,54 @@ def get_project(project_id: str) -> dict[str, Any] | None:
     return dict(row) if row else None
 
 
-def list_projects() -> list[dict[str, Any]]:
+def list_projects(include_archived: bool = False) -> list[dict[str, Any]]:
+    query = """SELECT p.*, COUNT(r.id) AS run_count, MAX(r.updated_at) AS last_activity_at
+               FROM projects p LEFT JOIN runs r ON r.project_id=p.id"""
+    if not include_archived:
+        query += " WHERE p.status='active'"
+    query += " GROUP BY p.id ORDER BY COALESCE(MAX(r.updated_at),p.updated_at) DESC"
     with _lock, connect() as conn:
-        return [dict(row) for row in conn.execute("SELECT * FROM projects ORDER BY updated_at DESC")]
+        return [dict(row) for row in conn.execute(query)]
+
+
+def update_project(project_id: str, **fields: Any) -> None:
+    allowed = {"name", "description", "instructions"}
+    if not fields or not set(fields).issubset(allowed):
+        raise ValueError("Unsupported project update.")
+    fields = {key: value.strip() for key, value in fields.items() if value is not None}
+    if not fields:
+        return
+    fields["updated_at"] = now()
+    assignments = ", ".join(f"{key}=?" for key in fields)
+    with _lock, connect() as conn:
+        cursor = conn.execute(f"UPDATE projects SET {assignments} WHERE id=?", (*fields.values(), project_id))
+        if cursor.rowcount == 0:
+            raise KeyError("Project not found.")
+
+
+def archive_project(project_id: str) -> None:
+    with _lock, connect() as conn:
+        cursor = conn.execute("UPDATE projects SET status='archived',updated_at=? WHERE id=?",
+                              (now(), project_id))
+        if cursor.rowcount == 0:
+            raise KeyError("Project not found.")
 
 
 def create_run(request: str, project_id: str | None = None) -> str:
-    if project_id is None:
+    if project_id:
+        project = get_project(project_id)
+        if not project:
+            raise KeyError("Project not found.")
+        if project["status"] != "active":
+            raise ValueError("Cannot start a run in an archived project.")
+    else:
         project_id = create_project("Untitled project", "Automatically created for this development request.")
-    if not get_project(project_id):
-        raise ValueError("Project not found.")
     run_id, stamp = str(uuid.uuid4()), now()
     with _lock, connect() as conn:
         conn.execute(
             "INSERT INTO runs(id,project_id,request,status,created_at,updated_at) VALUES(?,?,?,?,?,?)",
-            (run_id, project_id, request, "planning", stamp, stamp))
+            (run_id, project_id, request.strip(), "planning", stamp, stamp))
+    append_event(run_id, "request_created", {"request": request, "project_id": project_id})
     return run_id
 
 
@@ -158,10 +225,11 @@ def create_task(run_id: str, item: dict[str, Any], agent_id: str | None) -> str:
 
 def update(table: str, record_id: str, **fields: Any) -> None:
     allowed = {
-        "runs": {"status", "plan_json", "result", "error", "pause_requested"},
+        "runs": {"status", "plan_json", "result", "error", "pause_requested", "request",
+                 "request_revision"},
         "tasks": {"status", "agent_id", "result", "error", "attempts", "max_attempts"},
         "agents": {"status", "private_context"},
-        "projects": {"name", "description"},
+        "projects": {"name", "description", "instructions", "status"},
     }
     if table not in allowed or not fields or not set(fields).issubset(allowed[table]):
         raise ValueError("Unsupported database update")
@@ -176,7 +244,7 @@ def get(table: str, record_id: str) -> dict[str, Any] | None:
         raise ValueError("Unsupported table")
     with _lock, connect() as conn:
         row = conn.execute(f"SELECT * FROM {table} WHERE id=?", (record_id,)).fetchone()
-        return dict(row) if row else None
+    return dict(row) if row else None
 
 
 def list_for_run(table: str, run_id: str) -> list[dict[str, Any]]:
@@ -193,8 +261,53 @@ def list_for_run(table: str, run_id: str) -> list[dict[str, Any]]:
 
 def list_project_runs(project_id: str) -> list[dict[str, Any]]:
     with _lock, connect() as conn:
-        return [dict(row) for row in conn.execute(
-            "SELECT * FROM runs WHERE project_id=? ORDER BY created_at DESC", (project_id,))]
+        rows = conn.execute("SELECT * FROM runs WHERE project_id=? ORDER BY created_at DESC",
+                            (project_id,)).fetchall()
+    result = [dict(row) for row in rows]
+    for row in result:
+        row["plan"] = json.loads(row.pop("plan_json")) if row.get("plan_json") else None
+        row["result"] = json.loads(row["result"]) if row.get("result") else None
+    return result
+
+
+def list_runs(limit: int = 50, offset: int = 0, project_id: str | None = None) -> list[dict[str, Any]]:
+    limit, offset = max(1, min(int(limit), 100)), max(0, int(offset))
+    query, params = "SELECT * FROM runs", []
+    if project_id:
+        query += " WHERE project_id=?"
+        params.append(project_id)
+    query += " ORDER BY created_at DESC LIMIT ? OFFSET ?"
+    params.extend([limit, offset])
+    with _lock, connect() as conn:
+        rows = conn.execute(query, params).fetchall()
+    result = [dict(row) for row in rows]
+    for row in result:
+        row["plan"] = json.loads(row.pop("plan_json")) if row.get("plan_json") else None
+        row["result"] = json.loads(row["result"]) if row.get("result") else None
+    return result
+
+
+def transition_run(run_id: str, expected_statuses: list[str], new_status: str, **fields: Any) -> bool:
+    allowed = {"request", "request_revision", "plan_json", "result", "error", "pause_requested"}
+    if not expected_statuses or not set(fields).issubset(allowed):
+        raise ValueError("Invalid run transition.")
+    values = {"status": new_status, **fields, "updated_at": now()}
+    assignments = ", ".join(f"{key}=?" for key in values)
+    placeholders = ",".join("?" for _ in expected_statuses)
+    with _lock, connect() as conn:
+        cursor = conn.execute(
+            f"UPDATE runs SET {assignments} WHERE id=? AND status IN ({placeholders})",
+            (*values.values(), run_id, *expected_statuses))
+    return cursor.rowcount == 1
+
+
+def supersede_plan_records(run_id: str) -> None:
+    stamp = now()
+    with _lock, connect() as conn:
+        conn.execute("UPDATE tasks SET status='superseded',updated_at=? WHERE run_id=? AND status!='superseded'",
+                     (stamp, run_id))
+        conn.execute("UPDATE agents SET status='superseded',updated_at=? WHERE run_id=? AND status!='superseded'",
+                     (stamp, run_id))
 
 
 def add_message(run_id: str, sender_id: str, recipient_id: str | None, kind: str, content: str) -> str:
@@ -202,15 +315,16 @@ def add_message(run_id: str, sender_id: str, recipient_id: str | None, kind: str
     with _lock, connect() as conn:
         conn.execute("INSERT INTO messages VALUES(?,?,?,?,?,?,?)",
                      (message_id, run_id, sender_id, recipient_id, kind, content, now()))
+    append_event(run_id, "message_recorded",
+                 {"message_id": message_id, "sender_id": sender_id, "recipient_id": recipient_id, "kind": kind})
     return message_id
 
 
 def put_knowledge(run_id: str, key: str, value: str, author_id: str) -> None:
     with _lock, connect() as conn:
         conn.execute("""INSERT INTO knowledge(id,run_id,key,value,author_id,created_at)
-                        VALUES(?,?,?,?,?,?)
-                        ON CONFLICT(run_id,key) DO UPDATE SET value=excluded.value,
-                        author_id=excluded.author_id, created_at=excluded.created_at""",
+                        VALUES(?,?,?,?,?,?) ON CONFLICT(run_id,key) DO UPDATE SET value=excluded.value,
+                        author_id=excluded.author_id,created_at=excluded.created_at""",
                      (str(uuid.uuid4()), run_id, key, value, author_id, now()))
 
 
@@ -219,14 +333,12 @@ def get_knowledge(run_id: str) -> list[dict[str, Any]]:
 
 
 def claim_file(project_id: str, path: str, agent_id: str, run_id: str) -> tuple[bool, str | None]:
-    """Atomically claim a project-relative path; ownership survives backend restarts and runs."""
     with _lock, connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
         row = conn.execute("SELECT owner_agent_id,owner_run_id FROM file_ownership WHERE project_id=? AND path=?",
                            (project_id, path)).fetchone()
         if row and row["owner_agent_id"] != agent_id:
-            owner_run = conn.execute("SELECT status FROM runs WHERE id=?",
-                                     (row["owner_run_id"],)).fetchone()
-            # A new run may take over a file only after the previous owning run is terminal.
+            owner_run = conn.execute("SELECT status FROM runs WHERE id=?", (row["owner_run_id"],)).fetchone()
             if not owner_run or owner_run["status"] not in {"completed", "failed", "cancelled"}:
                 return False, row["owner_agent_id"]
         conn.execute("""INSERT INTO file_ownership(project_id,path,owner_agent_id,owner_run_id,updated_at)
@@ -238,7 +350,6 @@ def claim_file(project_id: str, path: str, agent_id: str, run_id: str) -> tuple[
 
 
 def transfer_file_ownership(project_id: str, path: str, new_agent_id: str, new_run_id: str) -> str | None:
-    """Explicit manager-mediated ownership transfer. Returns previous owner or None."""
     with _lock, connect() as conn:
         row = conn.execute("SELECT owner_agent_id FROM file_ownership WHERE project_id=? AND path=?",
                            (project_id, path)).fetchone()
@@ -257,14 +368,40 @@ def list_file_ownership(project_id: str) -> list[dict[str, Any]]:
             "SELECT * FROM file_ownership WHERE project_id=? ORDER BY path", (project_id,))]
 
 
+def append_event(run_id: str, event_type: str, payload: dict[str, Any] | None = None) -> int:
+    with _lock, connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        sequence = conn.execute("SELECT COALESCE(MAX(sequence),0)+1 FROM run_events WHERE run_id=?",
+                                (run_id,)).fetchone()[0]
+        info = {row["name"]: row for row in conn.execute("PRAGMA table_info(run_events)")}
+        if info["id"]["type"].upper() == "INTEGER":
+            cursor = conn.execute(
+                "INSERT INTO run_events(run_id,sequence,event_type,payload,created_at) VALUES(?,?,?,?,?)",
+                (run_id, sequence, event_type, json.dumps(payload or {}, default=str), now()))
+            event_id = cursor.lastrowid
+        else:
+            event_id = str(uuid.uuid4())
+            conn.execute(
+                "INSERT INTO run_events(id,run_id,sequence,event_type,payload,created_at) VALUES(?,?,?,?,?,?)",
+                (event_id, run_id, sequence, event_type, json.dumps(payload or {}, default=str), now()))
+        return int(sequence)
+
+
+def add_event(run_id: str, event_type: str, payload: dict[str, Any] | None = None) -> int:
+    return append_event(run_id, event_type, payload)
+
+
 def list_events(run_id: str, after: int = 0, limit: int = 200) -> list[dict[str, Any]]:
     with _lock, connect() as conn:
         rows = conn.execute(
             "SELECT * FROM run_events WHERE run_id=? AND sequence>? ORDER BY sequence LIMIT ?",
-            (run_id, after, limit)).fetchall()
-    result = [dict(row) for row in rows]
-    for row in result:
-        row["payload"] = json.loads(row["payload"])
+            (run_id, after, max(1, min(int(limit), 500)))).fetchall()
+    result = []
+    for row in rows:
+        item = dict(row)
+        payload = item.get("payload", "{}")
+        item["payload"] = json.loads(payload or "{}")
+        result.append(item)
     return result
 
 
@@ -274,15 +411,15 @@ def get_run_project_id(run_id: str) -> str | None:
     return row["project_id"] if row else None
 
 
-
 def save_plan(run_id: str, plan: dict[str, Any]) -> tuple[dict[str, str], dict[str, str]]:
-    """Persist validated plan rows atomically so invalid plans leave no partial agents/tasks."""
     agents, tasks = plan.get("agents", []), plan.get("tasks", [])
-    if not agents or not tasks:
+    if not isinstance(agents, list) or not isinstance(tasks, list) or not agents or not tasks:
         raise ValueError("A plan must contain agents and tasks.")
     agent_ids: dict[str, str] = {}
     task_ids: dict[str, str] = {}
     for agent in agents:
+        if not isinstance(agent, dict):
+            raise ValueError("Invalid agent definition.")
         for key in ("name", "role", "expertise", "instructions"):
             if not isinstance(agent.get(key), str) or not agent[key].strip():
                 raise ValueError(f"Invalid agent definition: missing {key}.")
@@ -290,8 +427,8 @@ def save_plan(run_id: str, plan: dict[str, Any]) -> tuple[dict[str, str], dict[s
             raise ValueError(f"Duplicate agent name: {agent['name']}")
         agent_ids[agent["name"]] = str(uuid.uuid4())
     for task in tasks:
-        if task.get("agent") not in agent_ids:
-            raise ValueError(f"Task references unknown agent: {task.get('agent')}")
+        if not isinstance(task, dict) or task.get("agent") not in agent_ids:
+            raise ValueError(f"Task references unknown agent: {task.get('agent') if isinstance(task, dict) else 'invalid task'}")
         if not isinstance(task.get("title"), str) or not task["title"].strip():
             raise ValueError("Every task requires a non-empty title.")
         if not isinstance(task.get("description"), str) or not task["description"].strip():
@@ -326,7 +463,6 @@ def save_plan(run_id: str, plan: dict[str, Any]) -> tuple[dict[str, str], dict[s
 
     for title in graph:
         visit(title)
-
     stamp = now()
     with _lock, connect() as conn:
         conn.execute("BEGIN IMMEDIATE")
@@ -346,23 +482,11 @@ def save_plan(run_id: str, plan: dict[str, Any]) -> tuple[dict[str, str], dict[s
     return agent_ids, task_ids
 
 
-def append_event(run_id: str, event_type: str, payload: dict[str, Any]) -> int:
-    with _lock, connect() as conn:
-        conn.execute("BEGIN IMMEDIATE")
-        sequence = conn.execute("SELECT COALESCE(MAX(sequence),0)+1 FROM run_events WHERE run_id=?",
-                                (run_id,)).fetchone()[0]
-        cursor = conn.execute(
-            "INSERT INTO run_events(run_id,sequence,event_type,payload,created_at) VALUES(?,?,?,?,?)",
-            (run_id, sequence, event_type, json.dumps(payload, default=str), now()))
-        return int(sequence)
-
-
 def recover_interrupted_runs() -> int:
-    """Mark non-resumable in-flight work as interrupted after a process restart."""
     stamp = now()
     with _lock, connect() as conn:
         conn.execute("BEGIN IMMEDIATE")
-        rows = conn.execute("SELECT id FROM runs WHERE status IN ('planning','running','paused')").fetchall()
+        rows = conn.execute("SELECT id FROM runs WHERE status IN ('planning','running','paused','cancellation_requested')").fetchall()
         run_ids = [row["id"] for row in rows]
         for run_id in run_ids:
             conn.execute("UPDATE tasks SET status='failed',error='Backend restarted during task execution',updated_at=? WHERE run_id=? AND status='running'",
@@ -371,6 +495,6 @@ def recover_interrupted_runs() -> int:
                          (stamp, run_id))
             conn.execute("UPDATE agents SET status='interrupted',updated_at=? WHERE run_id=? AND status IN ('created','working','idle')",
                          (stamp, run_id))
-            conn.execute("UPDATE runs SET status='failed',error='Backend restarted; resume manually with a new run',updated_at=? WHERE id=?",
+            conn.execute("UPDATE runs SET status='failed',error='Backend restarted; start a new run to continue',updated_at=? WHERE id=?",
                          (stamp, run_id))
     return len(run_ids)
