@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import re
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Any
 
@@ -21,7 +22,31 @@ Every task must reference an agent. Prefer independent tasks for separate agents
 Do not invent repository facts."""
 
 _cancel_events: dict[str, threading.Event] = {}
+_pause_events: dict[str, threading.Event] = {}
 _cancel_lock = threading.Lock()
+
+
+def request_pause(run_id: str) -> bool:
+    with _cancel_lock:
+        _pause_events.setdefault(run_id, threading.Event()).set()
+    return True
+
+
+def resume_run(run_id: str) -> bool:
+    with _cancel_lock:
+        _pause_events.setdefault(run_id, threading.Event()).clear()
+    return True
+
+
+def _wait_if_paused(run_id: str, cancel: threading.Event) -> None:
+    while True:
+        with _cancel_lock:
+            paused = _pause_events.get(run_id)
+        if paused is None or not paused.is_set():
+            return
+        if cancel.is_set():
+            raise InterruptedError("Run cancelled while paused.")
+        time.sleep(0.1)
 
 
 def request_cancel(run_id: str) -> bool:
@@ -82,7 +107,10 @@ class Orchestrator:
             if unknown:
                 raise ValueError(f"Unknown task dependencies: {sorted(unknown)}")
         plan["agent_ids"], plan["task_ids"] = agent_ids, task_ids
-        db.update("runs", run_id, plan_json=json.dumps(plan), status="running")
+        run_record = db.get("runs", run_id) or {}
+        plan["request_revision"] = run_record.get("request_revision", 1)
+        db.update("runs", run_id, plan_json=json.dumps(plan), status="awaiting_approval")
+        db.add_event(run_id, "plan_ready", {"summary": plan.get("summary", ""), "request_revision": plan["request_revision"]})
         return plan
 
     def _execute_one(self, run_id: str, task: dict[str, Any], cancel: threading.Event) -> tuple[str, str]:
@@ -97,6 +125,7 @@ class Orchestrator:
             db.update("agents", agent["id"], status="working")
             db.add_message(run_id, "manager", agent["id"], "task_assignment",
                            f"Assigned task: {task['title']} (attempt {attempt + 1})")
+            db.add_event(run_id, "task_assigned", {"task_id": task["id"], "agent_id": agent["id"], "attempt": attempt + 1})
             try:
                 result = self.runtime.execute(run_id, agent, task)
                 if cancel.is_set():
@@ -141,21 +170,37 @@ class Orchestrator:
         evaluation.setdefault("issues", [])
         return evaluation
 
-    def run(self, run_id: str, request: str) -> None:
+    def run(self, run_id: str, request: str, await_approval: bool = False, approved: bool = False) -> None:
         cancel = threading.Event()
         with _cancel_lock:
             cancel = _cancel_events.setdefault(run_id, cancel)
+            _pause_events.setdefault(run_id, threading.Event())
         try:
             if cancel.is_set():
                 raise InterruptedError("Run cancelled before execution started.")
-            plan = self.plan(run_id, request)
-            pending = {task["id"]: task for task in db.list_for_run("tasks", run_id)}
+            if approved:
+                run_record = db.get("runs", run_id)
+                if not run_record or run_record.get("status") != "awaiting_approval" or not run_record.get("plan_json"):
+                    raise ValueError("A persisted plan awaiting approval is required.")
+                plan = json.loads(run_record["plan_json"])
+                db.update("runs", run_id, status="running")
+                db.add_event(run_id, "plan_approved", {"request_revision": run_record.get("request_revision", 1)})
+            else:
+                plan = self.plan(run_id, request)
+                if await_approval:
+                    if cancel.is_set():
+                        raise InterruptedError("Run cancelled during planning.")
+                    return
+                db.update("runs", run_id, status="running")
+                db.add_event(run_id, "plan_auto_approved", {"request_revision": plan.get("request_revision", 1)})
+            pending = {task["id"]: task for task in db.list_for_run("tasks", run_id) if task["status"] != "superseded"}
             completed_titles: set[str] = set()
             results: dict[str, str] = {}
             with ThreadPoolExecutor(max_workers=self.max_workers, thread_name_prefix="orca-agent") as pool:
                 while pending:
                     if cancel.is_set():
                         raise InterruptedError("Run cancelled by user.")
+                    _wait_if_paused(run_id, cancel)
                     ready = [task for task in pending.values()
                              if all(dep in completed_titles for dep in task["depends_on"])]
                     if not ready:
@@ -180,26 +225,37 @@ class Orchestrator:
                             cancel.set()
                     if errors:
                         raise errors[0]
+            _wait_if_paused(run_id, cancel)
+            if cancel.is_set():
+                raise InterruptedError("Run cancelled before manager review.")
             plan["task_results"] = [{"title": title, "result": value} for title, value in results.items()]
             # The Manager receives a filesystem manifest from the actual run workspace,
             # not just agent claims, before approving the integrated result.
             from backend.workspace import Workspace
             runtime_workspace = getattr(self.runtime, "workspace", None)
             workspace_root = runtime_workspace.root if runtime_workspace is not None else settings.workspace_root
-            verified_workspace = Workspace(workspace_root / run_id)
+            run_record = db.get("runs", run_id) or {}
+            from backend.workspace import workspace_root_for_run
+            verified_workspace = Workspace(workspace_root_for_run(run_id, run_record.get("project_id"), workspace_root))
             plan["workspace_files"] = verified_workspace.list_files()
             plan["workspace_snapshot"] = {
                 path: verified_workspace.read_file(path)[:8000]
                 for path in plan["workspace_files"][:20]
             }
             evaluation = self.evaluate(request, plan)
+            _wait_if_paused(run_id, cancel)
+            if cancel.is_set():
+                raise InterruptedError("Run cancelled during manager review.")
+            db.add_event(run_id, "manager_evaluation", {"approved": evaluation["approved"], "summary": evaluation.get("summary", "")})
             report = {"summary": plan.get("summary", ""), "evaluation": evaluation,
                       "tasks": db.list_for_run("tasks", run_id), "agents": db.list_for_run("agents", run_id)}
             if not evaluation["approved"]:
                 db.update("runs", run_id, status="failed", result=json.dumps(report),
                           error="Manager evaluation did not approve the integrated result.")
+                db.add_event(run_id, "manager_rejected_result", {"evaluation": evaluation})
             else:
                 db.update("runs", run_id, status="completed", result=json.dumps(report), error=None)
+                db.add_event(run_id, "run_completed", {"evaluation": evaluation})
         except InterruptedError as exc:
             for task in db.list_for_run("tasks", run_id):
                 if task["status"] in {"pending", "running"}:
@@ -208,9 +264,12 @@ class Orchestrator:
                 if agent["status"] in {"idle", "working"}:
                     db.update("agents", agent["id"], status="cancelled")
             db.update("runs", run_id, status="cancelled", error=str(exc))
+            db.add_event(run_id, "run_cancelled", {"reason": str(exc)})
         except Exception as exc:
             db.update("runs", run_id, status="failed", error=str(exc))
+            db.add_event(run_id, "run_failed", {"error": str(exc)})
             raise
         finally:
             with _cancel_lock:
                 _cancel_events.pop(run_id, None)
+                _pause_events.pop(run_id, None)

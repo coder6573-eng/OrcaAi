@@ -17,7 +17,7 @@ Base URL: http://127.0.0.1:8000
 - GET /health — service health and whether a model key is configured.
 
 ## States
-Run: planning, running, completed, failed, cancelled.
+Run: planning, awaiting_approval, running, paused, completed, failed, rejected, cancelled.
 Agent: idle, working, failed, cancelled.
 Task: pending, running, completed, failed, cancelled.
 
@@ -37,3 +37,37 @@ Install the project with `python -m pip install -e ".[dev]"`, then run
 `python examples/end_to_end_demo.py`. The demo uses a deterministic mock provider and runtime,
 requires no API key, and exercises dynamic planning, two parallel agents, workspace writes,
 collaboration messages and manager approval. It validates orchestration mechanics, not live model quality.
+
+
+## Projects
+- GET /api/projects — active projects; use `?include_archived=true` to include archived records.
+- POST /api/projects — create a project with name, description and instructions.
+- GET /api/projects/{project_id} — retrieve project metadata.
+- PATCH /api/projects/{project_id} — update project metadata.
+- DELETE /api/projects/{project_id} — archive without deleting history.
+- GET /api/projects/{project_id}/runs — persisted project history.
+- POST /api/projects/{project_id}/runs — create a project-scoped request.
+- GET /api/projects/{project_id}/files — file manifest across actual project runs.
+
+## Request review and lifecycle
+- GET /api/runs?limit=50&offset=0&project_id=... — persisted run discovery.
+- PATCH /api/runs/{run_id} — edit request only while status is awaiting_approval; previous plan records are marked superseded, not deleted.
+- POST /api/runs/{run_id}/approve — execute the persisted Main Manager plan.
+- POST /api/runs/{run_id}/reject?reason=... — reject a pending plan.
+- POST /api/runs/{run_id}/pause and /resume — cooperative execution pause/resume.
+- POST /api/runs/{run_id}/cancel — cancel planning or execution, or cancel an unapproved plan.
+- GET /api/runs/{run_id}/events — append-only request and lifecycle history.
+- GET /api/runs/{run_id}/files — actual workspace manifest.
+- GET /api/runs/{run_id}/files/{path} — read an actual workspace file.
+
+## Workspace isolation
+Runs without a project retain `ORCA_WORKSPACE_ROOT/{run_id}`.
+Project runs use `ORCA_WORKSPACE_ROOT/projects/{project_id}/runs/{run_id}`.
+This is implemented by the existing AgentRuntime and Workspace, not a second execution system.
+
+## Lifecycle semantics and limitations
+The Main Manager generates and persists the plan before execution. The request remains in
+`awaiting_approval` until an explicit approve action. Editing a pending request supersedes the
+previous plan's agent/task records and retains them for history. Reject is terminal. Pause is
+cooperative: an in-flight provider/tool call is allowed to finish before the scheduler pauses.
+Cancellation is cooperative. Lifecycle events are persisted in SQLite. Schema changes are additive.

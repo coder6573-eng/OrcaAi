@@ -18,15 +18,22 @@ class AgentRuntime:
     def _dispatch(self, name: str, arguments: dict[str, Any], run_id: str,
                   agent: dict[str, Any]) -> str:
         # Each run has an isolated root; agents in the run share files with ownership checks.
-        workspace = Workspace(self.workspace.root / run_id)
+        run_record = db.get("runs", run_id)
+        project_id = run_record.get("project_id") if run_record else None
+        from backend.workspace import workspace_root_for_run
+        workspace = Workspace(workspace_root_for_run(run_id, project_id, self.workspace.root))
         if name == "list_files":
             return json.dumps(workspace.list_files(arguments.get("path", ".")))
         if name == "read_file":
             return workspace.read_file(arguments["path"])
         if name == "write_file":
-            return workspace.write_file(arguments["path"], arguments["content"], owner_id=agent["id"])
+            result = workspace.write_file(arguments["path"], arguments["content"], owner_id=agent["id"])
+            db.add_event(run_id, "file_written", {"path": arguments["path"], "agent_id": agent["id"]})
+            return result
         if name == "run_command":
-            return workspace.run_command(arguments["command"])
+            result = workspace.run_command(arguments["command"])
+            db.add_event(run_id, "command_executed", {"command": arguments["command"], "result": result[:2000], "agent_id": agent["id"]})
+            return result
         if name == "send_message":
             message_id = db.add_message(run_id, agent["id"], arguments.get("recipient_id"),
                                         arguments.get("kind", "discussion"), arguments["content"])

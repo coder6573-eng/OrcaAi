@@ -110,3 +110,10 @@ TOOL_DEFINITIONS.extend([
      "description": "Publish a reusable project fact or interface decision for the team.",
      "parameters": {"type": "object", "properties": {"key": {"type": "string"}, "value": {"type": "string"}}, "required": ["key", "value"]}}},
 ])
+
+
+def workspace_root_for_run(run_id: str, project_id: str | None = None, root: Path | None = None) -> Path:
+    base = (root or settings.workspace_root).resolve()
+    if project_id:
+        return base / "projects" / project_id / "runs" / run_id
+    return base / run_id
