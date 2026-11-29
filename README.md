@@ -35,7 +35,7 @@ The dependency-free frontend uses HTML, CSS and vanilla JavaScript. It is integr
 
 ### Responsive validation
 
-GitHub Actions runs Playwright checks at 360px, 390px, 768px and 1280px. The checks cover horizontal overflow, mobile navigation, project-dialog sizing and truthful disconnected status. Screenshots are uploaded as the `orca-ui-viewport-screenshots` artifact.
+GitHub Actions runs Playwright checks at 360px, 390px, 768px and 1280px for horizontal overflow, mobile navigation, project-dialog sizing and truthful disconnected status. It also starts an isolated instance of the real backend API to test bearer authentication and project create/update/archive flows. Screenshots are uploaded as the `orca-ui-viewport-screenshots` artifact.
 
 ### Frontend files
 
