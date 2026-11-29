@@ -224,10 +224,15 @@ def claim_file(project_id: str, path: str, agent_id: str, run_id: str) -> tuple[
         row = conn.execute("SELECT owner_agent_id FROM file_ownership WHERE project_id=? AND path=?",
                            (project_id, path)).fetchone()
         if row and row["owner_agent_id"] != agent_id:
-            return False, row["owner_agent_id"]
+            owner_run = conn.execute("SELECT status FROM runs WHERE id=?",
+                                     (row["owner_run_id"],)).fetchone()
+            # A new run may take over a file only after the previous owning run is terminal.
+            if not owner_run or owner_run["status"] not in {"completed", "failed", "cancelled"}:
+                return False, row["owner_agent_id"]
         conn.execute("""INSERT INTO file_ownership(project_id,path,owner_agent_id,owner_run_id,updated_at)
                         VALUES(?,?,?,?,?) ON CONFLICT(project_id,path) DO UPDATE SET
-                        owner_run_id=excluded.owner_run_id,updated_at=excluded.updated_at""",
+                        owner_agent_id=excluded.owner_agent_id,owner_run_id=excluded.owner_run_id,
+                        updated_at=excluded.updated_at""",
                      (project_id, path, agent_id, run_id, now()))
         return True, agent_id
 
