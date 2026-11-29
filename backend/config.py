@@ -8,6 +8,7 @@ from pathlib import Path
 @dataclass(frozen=True)
 class Settings:
     api_key: str = os.getenv("ORCA_API_KEY", "")
+    api_token: str = os.getenv("ORCA_API_TOKEN", "")
     provider: str = os.getenv("ORCA_PROVIDER", "openai-compatible")
     base_url: str = os.getenv("ORCA_BASE_URL", "https://api.openai.com/v1").rstrip("/")
     model: str = os.getenv("ORCA_MODEL", "gpt-4o-mini")
