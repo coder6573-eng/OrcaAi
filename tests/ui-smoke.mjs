@@ -38,6 +38,7 @@ try{
   await live.goto("http://127.0.0.1:4319",{waitUntil:"domcontentloaded"});
   await live.waitForFunction(()=>document.querySelector("#connection-label")?.textContent==="CONNECTED");
   assert.equal(await live.locator("#runtime-indicator").evaluate(el=>el.classList.contains("connected")),true);
+  await live.locator("#mobile-menu").click();
   await live.locator("#new-project").click();
   await live.locator("#project-name").fill("Viewport integration project");
   await live.locator("#project-description").fill("Created by isolated Playwright API integration test.");
@@ -47,6 +48,9 @@ try{
   const projectId=await live.locator("#project-select").inputValue();
   await live.locator('[data-view="projects"]').click();
   await live.getByText("Viewport integration project",{exact:true}).waitFor();
+  const connectedDimensions=await live.evaluate(()=>({viewport:window.innerWidth,document:document.documentElement.scrollWidth,body:document.body.scrollWidth}));
+  assert.ok(connectedDimensions.document<=connectedDimensions.viewport+1,"Connected document overflow: "+JSON.stringify(connectedDimensions));
+  assert.ok(connectedDimensions.body<=connectedDimensions.viewport+1,"Connected body overflow: "+JSON.stringify(connectedDimensions));
   await live.screenshot({path:"artifacts/orca-connected-project-390.png",fullPage:true});
   await live.locator('[data-act="edit-project"]').click();
   await live.locator("#project-description").fill("Updated by the real project PATCH endpoint.");
