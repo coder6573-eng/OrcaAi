@@ -318,6 +318,12 @@ def reject_plan(run_id: str, reason: str = "Plan rejected by user."):
         raise HTTPException(409, "Only a plan awaiting approval can be rejected.")
     if not db.transition_run(run_id, ["awaiting_approval"], "rejected", error=reason[:1000]):
         raise HTTPException(409, "The plan state changed; reload before rejecting.")
+    for task in db.list_for_run("tasks", run_id):
+        if task["status"] == "pending":
+            db.update("tasks", task["id"], status="rejected", error=reason[:1000])
+    for agent in db.list_for_run("agents", run_id):
+        if agent["status"] == "created":
+            db.update("agents", agent["id"], status="rejected")
     db.append_event(run_id, "plan_rejected", {"reason": reason[:1000]})
     return {"run_id": run_id, "status": "rejected"}
 
@@ -346,6 +352,12 @@ def cancel_run(run_id: str):
         if not db.transition_run(run_id, ["awaiting_approval"], "cancelled",
                                  error="Cancelled before plan approval."):
             raise HTTPException(409, "The run state changed; reload before cancelling.")
+        for task in db.list_for_run("tasks", run_id):
+            if task["status"] == "pending":
+                db.update("tasks", task["id"], status="cancelled", error="Cancelled before plan approval.")
+        for agent in db.list_for_run("agents", run_id):
+            if agent["status"] == "created":
+                db.update("agents", agent["id"], status="cancelled")
         db.append_event(run_id, "run_cancelled", {"reason": "Cancelled before plan approval."})
         return {"run_id": run_id, "status": "cancelled"}
     if run["status"] not in {"planning", "running", "paused", "cancellation_requested"}:
