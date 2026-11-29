@@ -166,7 +166,7 @@ def list_project_files(project_id: str):
         raise HTTPException(404, "Project not found.")
     files = []
     for run in db.list_project_runs(project_id):
-        root = workspace_root_for_run(run["id"], project_id)
+        root = workspace_root_for_run(run["id"], project_id, settings.workspace_root)
         for path in Workspace(root).list_files():
             files.append({"run_id": run["id"], "path": path})
     return files
@@ -294,7 +294,7 @@ def list_run_files(run_id: str):
     run = db.get("runs", run_id)
     if not run:
         raise HTTPException(404, "Run not found.")
-    root = workspace_root_for_run(run_id, run.get("project_id"))
+    root = workspace_root_for_run(run_id, run.get("project_id"), settings.workspace_root)
     return [{"path": path} for path in Workspace(root).list_files()]
 
 
