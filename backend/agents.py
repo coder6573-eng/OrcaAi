@@ -17,14 +17,16 @@ class AgentRuntime:
 
     def _dispatch(self, name: str, arguments: dict[str, Any], run_id: str,
                   agent: dict[str, Any]) -> str:
+        # Each run has an isolated root; agents in the run share files with ownership checks.
+        workspace = Workspace(self.workspace.root / run_id)
         if name == "list_files":
-            return json.dumps(self.workspace.list_files(arguments.get("path", ".")))
+            return json.dumps(workspace.list_files(arguments.get("path", ".")))
         if name == "read_file":
-            return self.workspace.read_file(arguments["path"])
+            return workspace.read_file(arguments["path"])
         if name == "write_file":
-            return self.workspace.write_file(arguments["path"], arguments["content"])
+            return workspace.write_file(arguments["path"], arguments["content"], owner_id=agent["id"])
         if name == "run_command":
-            return self.workspace.run_command(arguments["command"])
+            return workspace.run_command(arguments["command"])
         if name == "send_message":
             message_id = db.add_message(run_id, agent["id"], arguments.get("recipient_id"),
                                         arguments.get("kind", "discussion"), arguments["content"])
