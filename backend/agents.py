@@ -15,7 +15,8 @@ class AgentRuntime:
         self.provider = provider or OpenAICompatibleProvider()
         self.workspace = workspace or Workspace()
 
-    def _dispatch(self, name: str, arguments: dict[str, Any]) -> str:
+    def _dispatch(self, name: str, arguments: dict[str, Any], run_id: str,
+                  agent: dict[str, Any]) -> str:
         if name == "list_files":
             return json.dumps(self.workspace.list_files(arguments.get("path", ".")))
         if name == "read_file":
@@ -24,19 +25,36 @@ class AgentRuntime:
             return self.workspace.write_file(arguments["path"], arguments["content"])
         if name == "run_command":
             return self.workspace.run_command(arguments["command"])
+        if name == "send_message":
+            message_id = db.add_message(run_id, agent["id"], arguments.get("recipient_id"),
+                                        arguments.get("kind", "discussion"), arguments["content"])
+            return f"Message delivered to the shared collaboration log. id={message_id}"
+        if name == "read_messages":
+            return json.dumps(db.list_for_run("messages", run_id)[-100:])
+        if name == "read_shared_knowledge":
+            return json.dumps(db.get_knowledge(run_id))
+        if name == "publish_knowledge":
+            db.put_knowledge(run_id, arguments["key"], arguments["value"], agent["id"])
+            return f"Published shared knowledge: {arguments['key']}"
         raise ValueError(f"Unknown tool: {name}")
 
     def execute(self, run_id: str, agent: dict[str, Any], task: dict[str, Any]) -> str:
         shared = db.get_knowledge(run_id)
-        shared_text = "\n".join(f"- {item['key']}: {item['value']}" for item in shared) or "(none yet)"
+        shared_text = "\\n".join(f"- {item['key']}: {item['value']}" for item in shared) or "(none yet)"
+        roster = db.list_for_run("agents", run_id)
+        roster_text = "\\n".join(
+            f"- {item['name']} ({item['role']}), agent_id={item['id']}" for item in roster)
         messages: list[dict[str, Any]] = [
             {"role": "system", "content": agent["instructions"] + (
-                "\nYou are one member of a software engineering team. Use tools to inspect and modify "
-                "the actual project workspace. Never claim an operation succeeded unless its tool result "
-                "confirms it. Respect the task scope.\nShared project knowledge:\n" + shared_text)},
-            {"role": "user", "content": f"Task: {task['title']}\n\n{task['description']}\n\n"
-                                         "Complete the task in the workspace. Report files changed, tests run, "
-                                         "results, and blockers."},
+                "\\nYou are one member of a software engineering team. You can message teammates, "
+                "read the collaboration history and publish shared findings. Use tools to inspect and "
+                "modify the actual project workspace. Never claim an operation succeeded unless its tool "
+                "result confirms it. Respect the task scope.\\nTeam roster:\\n" + roster_text +
+                "\\nShared project knowledge:\\n" + shared_text)},
+            {"role": "user", "content": f"Task: {task['title']}\\n\\n{task['description']}\\n\\n"
+                                         "Complete the task in the workspace. Coordinate with relevant teammates "
+                                         "when interfaces or dependencies are unclear. Report files changed, "
+                                         "tests run, results, and blockers."},
         ]
         for _ in range(settings.max_tool_rounds):
             response = self.provider.chat(messages, TOOL_DEFINITIONS)
@@ -48,7 +66,7 @@ class AgentRuntime:
                 fn = call.get("function", {})
                 try:
                     args = json.loads(fn.get("arguments") or "{}")
-                    output = self._dispatch(fn.get("name", ""), args)
+                    output = self._dispatch(fn.get("name", ""), args, run_id, agent)
                 except Exception as exc:
                     output = f"Tool error: {exc}"
                 messages.append({"role": "tool", "tool_call_id": call["id"], "content": str(output)[:12000]})
