@@ -1,42 +1,45 @@
 <!doctype html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#0b0e14"><meta name="description" content="Orca AI engineering command center">
-  <title>Orca AI — Command Center</title><link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="./styles.css">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0b0e14"><meta name="description" content="Orca AI multi-agent engineering command center">
+<title>Orca AI · Command Center</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="./styles.css">
 </head>
 <body>
 <div class="app-shell">
-  <aside class="sidebar" id="sidebar">
-    <a class="brand" href="#" aria-label="Orca AI home"><span class="brand-mark">◈</span><span>orca<span class="brand-muted">.ai</span></span></a>
-    <div class="workspace-switch"><div class="workspace-icon">O</div><div class="workspace-copy"><strong>Orca workspace</strong><small>Backend-connected workspace</small></div></div>
-    <nav class="nav-list" aria-label="Main navigation">
-      <div class="nav-label">WORKSPACE</div>
-      <button class="nav-item active" data-view="overview">▦ <span>Overview</span></button>
-      <button class="nav-item" data-view="projects">◫ <span>Projects</span></button>
-      <button class="nav-item" data-view="tasks">☷ <span>Tasks</span></button>
-      <button class="nav-item" data-view="agents">⌘ <span>Agents</span></button>
-      <button class="nav-item" data-view="activity">◷ <span>Activity</span></button>
-      <div class="nav-label nav-label-spaced">OBSERVABILITY</div>
-      <button class="nav-item" data-view="network">⇄ <span>Agent network</span></button>
-      <button class="nav-item" data-view="files">▤ <span>Files & changes</span></button>
-      <button class="nav-item" data-view="settings">⚙ <span>Settings</span></button>
-    </nav>
-    <div class="sidebar-bottom"><div class="runtime-card"><div class="runtime-head"><span class="status-dot" id="runtime-indicator"></span><span id="runtime-status">No run connected</span></div><p id="connection-copy">Connect to the backend and start a run, or enter an existing run ID.</p><button class="runtime-link" data-view="settings">Connection settings ↗</button></div></div>
-  </aside>
-  <main class="main-area">
-    <header class="topbar"><button class="mobile-menu" id="mobile-menu" aria-label="Toggle navigation">☰</button><div class="breadcrumb"><span>Workspace</span><b>/</b><strong id="page-title">Command center</strong></div><div class="top-actions"><span class="live-label">BACKEND DATA</span><button class="icon-button" id="theme-toggle" aria-label="Toggle theme">◐</button></div></header>
-    <div class="page-content">
-      <section class="page-heading"><div><div class="eyebrow"><span class="eyebrow-line"></span> ENGINEERING OPERATIONS</div><h1 id="heading-label">Command center.</h1><p id="page-subtitle">Live records from the selected Orca Manager run.</p></div><div class="heading-actions"><button class="button button-secondary" id="refresh-button">↻ <span>Refresh</span></button><button class="button button-secondary" id="run-cancel" hidden>Cancel run</button><button class="button button-primary" id="start-run">＋ Start run</button></div></section>
-      <div id="content-root" aria-live="polite"></div>
-      <footer class="page-footer"><span>◈ ORCA AI <span class="footer-muted">ENGINEERING COMMAND CENTER</span></span><span>Connected data only</span></footer>
-    </div>
-  </main>
+<aside class="sidebar" id="sidebar" aria-label="Workspace navigation">
+<a class="brand" href="#" aria-label="Orca AI"><span class="brand-mark">◈</span><span>orca<span class="brand-muted">.ai</span></span></a>
+<div class="workspace-block"><label for="project-select">CURRENT PROJECT</label><select id="project-select" aria-label="Select project"><option value="">Loading projects…</option></select><div class="project-actions"><button class="text-button" id="new-project">＋ New project</button><button class="text-button" id="edit-project" disabled>Manage</button></div></div>
+<nav class="nav-list" aria-label="Main navigation">
+<div class="nav-label">WORKSPACE</div>
+<button class="nav-item active" data-view="overview">▦ <span>Overview</span></button>
+<button class="nav-item" data-view="projects">◫ <span>Projects</span></button>
+<button class="nav-item" data-view="requests">▤ <span>Development requests</span></button>
+<button class="nav-item" data-view="tasks">☷ <span>Tasks</span></button>
+<button class="nav-item" data-view="agents">⌘ <span>Agents</span></button>
+<div class="nav-label nav-label-spaced">OBSERVABILITY</div>
+<button class="nav-item" data-view="network">⇄ <span>Agent network</span></button>
+<button class="nav-item" data-view="activity">◷ <span>Execution history</span></button>
+<button class="nav-item" data-view="files">▧ <span>Files & changes</span></button>
+<button class="nav-item" data-view="settings">⚙ <span>Settings</span></button>
+</nav>
+<div class="sidebar-bottom"><div class="runtime-card"><div class="runtime-head"><span class="status-dot" id="runtime-indicator"></span><span id="runtime-status">Checking backend…</span></div><p id="connection-copy">Connection has not yet been verified.</p><button class="runtime-link" data-view="settings">Connection settings ↗</button></div></div>
+</aside>
+<main class="main-area">
+<header class="topbar"><button class="mobile-menu" id="mobile-menu" aria-label="Open navigation" aria-expanded="false">☰</button><div class="breadcrumb"><span>Orca workspace</span><b>/</b><strong id="page-title">Overview</strong></div><div class="top-actions"><span class="live-label" id="connection-label">CHECKING</span><button class="icon-button" id="theme-toggle" aria-label="Toggle theme">◐</button></div></header>
+<div class="page-content">
+<section class="page-heading"><div><div class="eyebrow"><span class="eyebrow-line"></span> ENGINEERING OPERATIONS</div><h1 id="heading-label">Command center.</h1><p id="page-subtitle">Your projects and execution records from the Orca backend.</p></div><div class="heading-actions"><button class="button button-secondary" id="refresh-button">↻ <span>Refresh</span></button><button class="button button-primary" id="new-request">＋ New request</button></div></section>
+<div id="content-root" aria-live="polite"><section class="panel"><p class="muted">Checking backend connection…</p></section></div>
+<footer class="page-footer"><span>◈ ORCA AI <span class="footer-muted">ENGINEERING COMMAND CENTER</span></span><span>Backend records only</span></footer>
 </div>
-<div class="toast" id="toast" role="status" aria-live="polite"></div>
-<dialog class="detail-dialog" id="run-dialog"><form id="run-form"><div class="dialog-head"><div><span class="panel-kicker">MAIN AGENT MANAGER</span><h2>Start a development run</h2></div><button type="button" class="icon-button" id="run-close" aria-label="Close" onclick="document.getElementById('run-dialog').close()">×</button></div><label for="run-request">Development request</label><textarea id="run-request" required minlength="8" maxlength="12000" placeholder="Describe the software engineering work you want Orca to coordinate."></textarea><div class="dialog-actions"><button type="button" class="button button-secondary" id="run-cancel-dialog" onclick="document.getElementById('run-dialog').close()">Cancel</button><button type="submit" class="button button-primary">Send to Manager</button></div></form></dialog>
+</main>
+</div>
+<div class="mobile-scrim" id="mobile-scrim"></div><div class="toast" id="toast" role="status" aria-live="polite"></div>
+<dialog class="detail-dialog" id="project-dialog"><form id="project-form"><div class="dialog-head"><div><span class="panel-kicker">PROJECT MANAGEMENT</span><h2 id="project-dialog-title">Create project</h2></div><button type="button" class="icon-button" data-close="project-dialog" aria-label="Close">×</button></div><label for="project-name">Project name</label><input id="project-name" required maxlength="120"><label for="project-description">Description</label><textarea id="project-description" maxlength="1000" rows="3"></textarea><label for="project-instructions">Project instructions</label><textarea id="project-instructions" maxlength="12000" rows="5"></textarea><div class="dialog-actions"><button type="button" class="button button-secondary" data-close="project-dialog">Cancel</button><button type="submit" class="button button-primary" id="project-save">Save project</button></div></form></dialog>
+<dialog class="detail-dialog" id="request-dialog"><form id="request-form"><div class="dialog-head"><div><span class="panel-kicker">MAIN AGENT MANAGER</span><h2 id="request-dialog-title">New development request</h2></div><button type="button" class="icon-button" data-close="request-dialog" aria-label="Close">×</button></div><label for="request-text">What should Orca build or change?</label><textarea id="request-text" required minlength="8" maxlength="12000" rows="7" placeholder="Describe the outcome, constraints and acceptance criteria."></textarea><p class="muted" id="request-dialog-note">The Manager will create a plan for your review before execution.</p><div class="dialog-actions"><button type="button" class="button button-secondary" data-close="request-dialog">Cancel</button><button type="submit" class="button button-primary">Send request</button></div></form></dialog>
+<dialog class="detail-dialog file-dialog" id="file-dialog"><div class="dialog-head"><div><span class="panel-kicker" id="file-run-label">WORKSPACE FILE</span><h2 id="file-title">File contents</h2></div><button type="button" class="icon-button" data-close="file-dialog" aria-label="Close">×</button></div><div id="file-content" class="file-content"></div></dialog>
 <script src="./app.js" defer></script>
 </body></html>
