@@ -15,7 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from backend import db
 from backend.config import settings
 from backend.orchestrator import Orchestrator, request_cancel, request_pause, request_resume
-from backend.workspace import Workspace
+from backend.workspace import Workspace, migrate_legacy_workspaces
 
 _executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="orca-runner")
 
@@ -25,6 +25,7 @@ async def lifespan(_: FastAPI):
     db.initialize()
     db.recover_interrupted_runs()
     settings.workspace_root.mkdir(parents=True, exist_ok=True)
+    migrate_legacy_workspaces()
     yield
     _executor.shutdown(wait=False, cancel_futures=True)
 
