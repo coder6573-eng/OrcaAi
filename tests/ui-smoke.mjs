@@ -58,7 +58,7 @@ try{
   await live.locator(".project-card p").filter({hasText:"Updated by the real project PATCH endpoint."}).waitFor();
   live.on("dialog",dialog=>dialog.accept());
   await live.locator('[data-act="archive-project"]').click();
-  await live.getByText("archived",{exact:false}).first().waitFor();
+  await live.locator(".project-card .status-pill").filter({hasText:"archived"}).waitFor();
   console.log("PASS real API integration: bearer auth, health verification, project create/update/archive");
 
   const bad=await browser.newPage({viewport:{width:390,height:850}});
