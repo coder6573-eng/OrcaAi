@@ -257,16 +257,6 @@ def list_file_ownership(project_id: str) -> list[dict[str, Any]]:
             "SELECT * FROM file_ownership WHERE project_id=? ORDER BY path", (project_id,))]
 
 
-def append_event(run_id: str, event_type: str, payload: dict[str, Any]) -> int:
-    with _lock, connect() as conn:
-        sequence = conn.execute("SELECT COALESCE(MAX(sequence),0)+1 FROM run_events WHERE run_id=?",
-                                (run_id,)).fetchone()[0]
-        cursor = conn.execute(
-            "INSERT INTO run_events(run_id,sequence,event_type,payload,created_at) VALUES(?,?,?,?,?)",
-            (run_id, sequence, event_type, json.dumps(payload, default=str), now()))
-        return int(cursor.lastrowid)
-
-
 def list_events(run_id: str, after: int = 0, limit: int = 200) -> list[dict[str, Any]]:
     with _lock, connect() as conn:
         rows = conn.execute(
