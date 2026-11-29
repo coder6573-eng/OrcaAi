@@ -236,7 +236,9 @@ def update(table: str, record_id: str, **fields: Any) -> None:
     fields["updated_at"] = now()
     assignments = ", ".join(f"{key}=?" for key in fields)
     with _lock, connect() as conn:
-        conn.execute(f"UPDATE {table} SET {assignments} WHERE id=?", (*fields.values(), record_id))
+        cursor = conn.execute(f"UPDATE {table} SET {assignments} WHERE id=?", (*fields.values(), record_id))
+        if cursor.rowcount == 0:
+            raise KeyError(f"{table[:-1].capitalize()} not found: {record_id}")
 
 
 def get(table: str, record_id: str) -> dict[str, Any] | None:
