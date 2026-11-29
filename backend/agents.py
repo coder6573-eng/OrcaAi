@@ -13,7 +13,7 @@ class AgentRuntime:
     def __init__(self, provider: OpenAICompatibleProvider | None = None,
                  workspace: Workspace | None = None):
         self.provider = provider or OpenAICompatibleProvider()
-        self.workspace = workspace or Workspace()
+        self.workspace = workspace or Workspace(settings.workspace_root)
 
     def _dispatch(self, name: str, arguments: dict[str, Any], run_id: str,
                   agent: dict[str, Any]) -> str:
