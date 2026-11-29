@@ -181,6 +181,10 @@ class Orchestrator:
         evaluation = self._extract_json(response.get("content") or "")
         if not isinstance(evaluation.get("approved"), bool):
             raise ValueError("Manager evaluation must include a boolean approved field.")
+        if not isinstance(evaluation.get("summary", ""), str):
+            raise ValueError("Manager evaluation summary must be text.")
+        if not isinstance(evaluation.get("checks", []), list) or not isinstance(evaluation.get("issues", []), list):
+            raise ValueError("Manager evaluation checks and issues must be arrays.")
         evaluation.setdefault("summary", "")
         evaluation.setdefault("checks", [])
         evaluation.setdefault("issues", [])
