@@ -1,202 +1,52 @@
-/* Orca AI frontend — live backend data only. No fixtures or generated records. */
-const $ = (selector) => document.querySelector(selector);
-const state = {
-  apiBase: localStorage.getItem("orca.apiBase") || "http://127.0.0.1:8000",
-  runId: localStorage.getItem("orca.runId") || "",
-  run: null, agents: [], tasks: [], messages: [], activeView: "overview",
-  timer: null, loading: false, error: ""
-};
-const esc = (value) => String(value ?? "").replace(/[&<>"']/g, c => ({
-  "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"
-}[c]));
-const date = (value) => value ? new Date(value).toLocaleString() : "—";
-const statusLabel = (value) => String(value || "unknown").replaceAll("_"," ");
-function apiUrl(path) { return state.apiBase.replace(/\/$/,"") + path; }
-async function api(path, options={}) {
-  const response = await fetch(apiUrl(path), {
-    ...options, headers: { "Content-Type":"application/json", ...(options.headers || {}) }
-  });
-  if (!response.ok) {
-    const body = await response.text();
-    throw new Error(`${response.status} ${response.statusText}: ${body.slice(0,240)}`);
-  }
-  return response.status === 204 ? null : response.json();
-}
-function toast(message) {
-  const node=$("#toast"); node.textContent=message; node.classList.add("show");
-  clearTimeout(toast.timer); toast.timer=setTimeout(()=>node.classList.remove("show"),2800);
-}
-function empty(title, detail) {
-  return `<div class="empty-state"><strong>${esc(title)}</strong><p>${esc(detail)}</p></div>`;
-}
-function statusPill(status) {
-  return `<span class="status-pill ${esc(status)}"><i></i>${esc(statusLabel(status))}</span>`;
-}
-function shellStatus() {
-  $("#runtime-status").textContent = state.loading ? "Loading backend records" : state.run ? `Run · ${statusLabel(state.run.status)}` : "No run connected";
-  $("#run-cancel").hidden = !(state.run && ["planning","running"].includes(state.run.status));
-  $("#runtime-indicator").classList.toggle("connected", !!state.run);
-  $("#connection-copy").textContent = state.loading
-    ? "Fetching persisted run, agent, task and message records."
-    : state.error ? `Backend unavailable: ${state.error}`
-    : state.run ? `Connected to run ${state.run.id}` : "Connect to the backend and start a run, or enter an existing run ID.";
-  if(state.error) $("#runtime-status").textContent = "Backend unavailable";
-}
-function renderOverview() {
-  const counts = {
-    agents: state.agents.length,
-    working: state.agents.filter(a=>a.status==="working").length,
-    tasks: state.tasks.length,
-    completed: state.tasks.filter(t=>t.status==="completed").length
-  };
-  $("#content-root").innerHTML = `
-    ${state.loading?`<section class="panel"><p class="muted">Loading persisted backend records…</p></section>`:""}
-    <div class="metric-grid">
-      <article class="metric-card"><span>Agents created</span><strong>${state.run?counts.agents:"—"}</strong><small>From this run</small></article>
-      <article class="metric-card"><span>Working agents</span><strong>${state.run?counts.working:"—"}</strong><small>Backend lifecycle state</small></article>
-      <article class="metric-card"><span>Tasks recorded</span><strong>${state.run?counts.tasks:"—"}</strong><small>From this run</small></article>
-      <article class="metric-card"><span>Completed tasks</span><strong>${state.run?counts.completed:"—"}</strong><small>Backend-confirmed completion</small></article>
-    </div>
-    ${state.error?`<section class="panel"><p class="error-text">Backend connection error: ${esc(state.error)}</p></section>`:""}
-    <div class="overview-grid">
-      <section class="panel"><div class="panel-heading"><div><span class="panel-kicker">MANAGER RUN</span><h2>Current execution</h2></div>${state.run?statusPill(state.run.status):""}</div>
-        ${state.run?`<p class="run-request">${esc(state.run.request)}</p><p class="muted">Created ${date(state.run.created_at)} · Updated ${date(state.run.updated_at)}</p>${state.run.error?`<p class="error-text">${esc(state.run.error)}</p>`:""}` : empty("No run connected","Start a request or connect using an existing run ID. No workspace records are shown until then.")}
-      </section>
-      <section class="panel"><div class="panel-heading"><div><span class="panel-kicker">PROJECTS</span><h2>Project information</h2></div></div>
-        ${empty("Project API unavailable","The current backend contract does not expose project listing or project metadata.")}
-      </section>
-    </div>
-    <div class="overview-grid">
-      <section class="panel"><div class="panel-heading"><div><span class="panel-kicker">DYNAMIC TEAM</span><h2>Agents</h2></div><button class="text-button" data-view="agents">View agents →</button></div>${renderAgentRows(4)}</section>
-      <section class="panel"><div class="panel-heading"><div><span class="panel-kicker">EXECUTION</span><h2>Tasks</h2></div><button class="text-button" data-view="tasks">View tasks →</button></div>${renderTaskRows(4)}</section>
-    </div>
-    <section class="panel"><div class="panel-heading"><div><span class="panel-kicker">COLLABORATION</span><h2>Recent messages</h2></div><button class="text-button" data-view="network">Open network →</button></div>${renderMessages(4)}</section>`;
-}
-function renderAgentRows(limit=state.agents.length) {
-  if (state.loading) return empty("Loading agent records","Waiting for the backend response.");
-  if (!state.run) return empty("Agents not connected","Connect to a run to load agents created by the Main Manager.");
-  if (!state.agents.length) return empty("No agents returned","The backend has not returned any agent records for this run yet.");
-  return state.agents.slice(0,limit).map(a=>`<article class="record-row"><div class="record-main"><strong>${esc(a.name)}</strong><small>${esc(a.role)} · ${esc(a.expertise)}</small><small class="record-id">${esc(a.id)}</small></div>${statusPill(a.status)}</article>`).join("");
-}
-function renderTaskRows(limit=state.tasks.length) {
-  if (state.loading) return empty("Loading task records","Waiting for the backend response.");
-  if (!state.run) return empty("Tasks not connected","Connect to a run to load actual task records.");
-  if (!state.tasks.length) return empty("No tasks returned","No task records are available for this run yet.");
-  return state.tasks.slice(0,limit).map(t=>{
-    const owner=state.agents.find(a=>a.id===t.agent_id);
-    return `<article class="record-row"><div class="record-main"><strong>${esc(t.title)}</strong><small>${esc(owner?.name || t.agent_id || "Unassigned")} · ${esc(t.description)}</small><small class="record-id">${esc(t.id)}</small></div>${statusPill(t.status)}</article>`;
-  }).join("");
-}
-function renderMessages(limit=state.messages.length) {
-  if (state.loading) return empty("Loading communications","Waiting for the backend response.");
-  if (!state.run) return empty("Communications not connected","Connect to a run to load persisted agent messages.");
-  if (!state.messages.length) return empty("No communications recorded","No messages have been returned for this run.");
-  return state.messages.slice(-limit).reverse().map(m=>{
-    const sender=state.agents.find(a=>a.id===m.sender_id);
-    const recipient=state.agents.find(a=>a.id===m.recipient_id);
-    return `<article class="message-row"><div class="message-route"><strong>${esc(sender?.name || m.sender_id)}</strong><span>→</span><strong>${esc(recipient?.name || m.recipient_id || "Broadcast")}</strong><span class="message-kind">${esc(m.kind)}</span></div><p>${esc(m.content)}</p><small>${date(m.created_at)}</small></article>`;
-  }).join("");
-}
-function renderView(view) {
-  state.activeView=view;
-  const meta={
-    overview:["Command center","Live records from the selected Orca Manager run."],
-    agents:["Agent roster","Dynamically created agents and their backend lifecycle states."],
-    tasks:["Task board","Persisted tasks, assignments, dependencies and results."],
-    network:["Agent network","Communication relationships derived from persisted messages."],
-    activity:["Activity","The current backend exposes message history; a unified event feed is not available yet."],
-    projects:["Projects","Project metadata is not exposed by the current backend API."],
-    files:["Files & changes","A project file listing endpoint is not exposed by the current backend API."],
-    settings:["Connection settings","Configure the backend address and connect to a run."]
-  };
-  const [title,subtitle]=meta[view]||meta.overview;
-  $("#page-title").textContent=title; $("#heading-label").textContent=title+"."; $("#page-subtitle").textContent=subtitle;
-  document.querySelectorAll("[data-view]").forEach(el=>el.classList.toggle("active",el.dataset.view===view));
-  if(view==="overview") renderOverview();
-  else if(view==="agents") $("#content-root").innerHTML=`<section class="panel"><div class="panel-heading"><h2>Agents · ${state.agents.length}</h2></div>${renderAgentRows()}</section>`;
-  else if(view==="tasks") $("#content-root").innerHTML=`<section class="panel"><div class="panel-heading"><h2>Tasks · ${state.tasks.length}</h2></div>${renderTaskRows()}</section>`;
-  else if(view==="network") {
-    const links=new Map();
-    state.messages.forEach(m=>{
-      const fromAgent=state.agents.some(a=>a.id===m.sender_id);
-      const toAgent=state.agents.some(a=>a.id===m.recipient_id);
-      if(fromAgent && toAgent) { const key=[m.sender_id,m.recipient_id].sort().join("::"); links.set(key,(links.get(key)||0)+1); }
-    });
-    const edges=[...links.entries()].map(([key,count])=>{
-      const [a,b]=key.split("::");
-      const aa=state.agents.find(x=>x.id===a), bb=state.agents.find(x=>x.id===b);
-      return `<article class="network-link"><strong>${esc(aa?.name||a)}</strong><span>↔</span><strong>${esc(bb?.name||b)}</strong><small>${count} persisted message(s)</small></article>`;
-    }).join("");
-    $("#content-root").innerHTML=`<section class="panel"><div class="panel-heading"><div><span class="panel-kicker">DERIVED FROM BACKEND MESSAGES</span><h2>Communication links</h2></div></div>
-      ${!state.run?empty("No run connected","Connect to a run to build the network from actual agent and message records."):!state.agents.length?empty("No agents returned","The backend has not returned agent records for this run."):!edges?empty("No communication links yet","No addressed agent-to-agent messages are recorded. Agent cards below are real backend records."): `<div class="network-list">${edges}</div>`}
-      <h2 class="subheading">Agents in this run</h2>${renderAgentRows()}</section>
-      <section class="panel"><div class="panel-heading"><h2>Communication history</h2></div>${renderMessages()}</section>`;
-  } else if(view==="activity") $("#content-root").innerHTML=`<section class="panel"><div class="panel-heading"><h2>Persisted messages</h2></div>${renderMessages()}</section>`;
-  else if(view==="projects") $("#content-root").innerHTML=`<section class="panel">${empty("Projects are not connected","The backend currently has no workspace/project listing endpoint. No project cards or statistics are fabricated.")}</section>`;
-  else if(view==="files") $("#content-root").innerHTML=`<section class="panel">${empty("File explorer unavailable","The backend currently exposes no file-list or diff endpoint. The run result may include a final workspace manifest after completion, but there is no live file browser API.")}</section>`;
-  else $("#content-root").innerHTML=`
-    <section class="panel settings-panel"><h2>Backend connection</h2><label for="api-base">API base URL</label><input id="api-base" value="${esc(state.apiBase)}" inputmode="url" autocomplete="url"><p class="muted">On a phone connecting to a backend running on your laptop, use the laptop's LAN IP and port 8000, not 127.0.0.1.</p><button class="button button-primary" id="save-api">Save address and check health</button><p id="health-result" class="muted"></p></section>
-    <section class="panel settings-panel"><h2>Connect to a run</h2><label for="run-id">Existing run ID</label><input id="run-id" value="${esc(state.runId)}" placeholder="Paste a run ID"><button class="button button-secondary" id="connect-run">Connect run</button></section>`;
-  $("#sidebar").classList.remove("open");
-}
-async function refreshRun() {
-  if(!state.runId) { state.loading=false; state.error=""; state.run=null; state.agents=[]; state.tasks=[]; state.messages=[]; shellStatus(); renderView(state.activeView); return; }
-  state.loading=true; shellStatus(); renderView(state.activeView);
-  try {
-    const [run,agents,tasks,messages]=await Promise.all([
-      api(`/api/runs/${encodeURIComponent(state.runId)}`),
-      api(`/api/runs/${encodeURIComponent(state.runId)}/agents`),
-      api(`/api/runs/${encodeURIComponent(state.runId)}/tasks`),
-      api(`/api/runs/${encodeURIComponent(state.runId)}/messages`)
-    ]);
-    state.run=run; state.agents=agents; state.tasks=tasks; state.messages=messages; state.error="";
-  } catch(error) {
-    state.error=error.message;
-    state.run=null; state.agents=[]; state.tasks=[]; state.messages=[];
-  } finally {state.loading=false; shellStatus(); renderView(state.activeView);}
-}
-async function startRun(request) {
-  try {
-    const result=await api("/api/runs",{method:"POST",body:JSON.stringify({request})});
-    state.runId=result.run_id; localStorage.setItem("orca.runId",state.runId);
-    $("#run-dialog").close(); toast("Run accepted by backend"); await refreshRun(); startPolling();
-  } catch(error){toast("Could not start run: "+error.message);}
-}
-function startPolling() {
-  clearInterval(state.timer);
-  if(!state.runId)return;
-  state.timer=setInterval(async()=>{
-    await refreshRun();
-    if(state.run && ["completed","failed","cancelled"].includes(state.run.status)) clearInterval(state.timer);
-  },3000);
-}
-function bind() {
-  document.addEventListener("click",e=>{
-    const nav=e.target.closest("[data-view]"); if(nav){renderView(nav.dataset.view);return;}
-    if(e.target.closest("#mobile-menu")) $("#sidebar").classList.toggle("open");
-    if(e.target.closest("#start-run")) $("#run-dialog").showModal();
-    if(e.target.closest("#save-api")) saveApiSettings();
-    if(e.target.closest("#connect-run")) connectRun();
-    if(e.target.closest("#dialog-close")) $("#detail-dialog")?.close();
-  });
-  $("#run-form").addEventListener("submit",e=>{e.preventDefault();const request=$("#run-request").value.trim();if(request.length<8){toast("Enter a development request of at least 8 characters.");return;}startRun(request);});
-  $("#run-cancel").addEventListener("click",async()=>{
-    if(!state.runId)return;
-    try{await api(`/api/runs/${encodeURIComponent(state.runId)}/cancel`,{method:"POST"});toast("Cancellation requested");await refreshRun();}
-    catch(error){toast("Cancellation unavailable: "+error.message);}
-  });
-  $("#refresh-button").addEventListener("click",()=>refreshRun());
-  $("#theme-toggle").addEventListener("click",()=>{document.body.classList.toggle("light-theme");});
-}
-async function connectRun() {
-  const id=$("#run-id")?.value.trim();if(!id)return;
-  state.runId=id;localStorage.setItem("orca.runId",id);await refreshRun();startPolling();
-}
-async function saveApiSettings() {
-  const value=$("#api-base")?.value.trim().replace(/\/$/,"");if(!value)return;
-  if(!/^https?:\/\//i.test(value)){toast("Enter a valid http:// or https:// URL");return;}
-  state.apiBase=value;localStorage.setItem("orca.apiBase",value);
-  try{const health=await api("/health");$("#health-result").textContent=`Backend healthy · provider configured: ${health.provider_configured?"yes":"no"}`;toast("Backend address saved");}
-  catch(error){$("#health-result").textContent="Connection failed: "+error.message;}
-}
-bind(); shellStatus(); renderView("overview"); refreshRun(); startPolling();
+/* Orca AI UI: renders only records returned by the documented backend API. */
+const $=s=>document.querySelector(s);
+const S={base:localStorage.getItem("orca.apiBase")||"http://127.0.0.1:8000",project:localStorage.getItem("orca.projectId")||"",runId:localStorage.getItem("orca.runId")||"",projects:[],runs:[],run:null,agents:[],tasks:[],messages:[],events:[],files:[],projectFiles:[],health:false,error:"",projectError:"",loading:false,view:"overview",timer:null};
+const esc=v=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const dt=v=>v?new Date(v).toLocaleString():"—", st=v=>String(v||"unknown").replaceAll("_"," ");
+const terminal=["completed","failed","rejected","cancelled"], active=["planning","awaiting_approval","running","paused","cancellation_requested"];
+async function api(path,opt={}){const r=await fetch(S.base.replace(/\/$/,"")+path,{...opt,headers:{"Content-Type":"application/json",...(opt.headers||{})}});const t=await r.text();let b;try{b=t?JSON.parse(t):null}catch{b=t}if(!r.ok)throw Error(b?.detail||b?.message||t||r.statusText);return b}
+function toast(t){const n=$("#toast");n.textContent=t;n.classList.add("show");clearTimeout(toast.timer);toast.timer=setTimeout(()=>n.classList.remove("show"),2800)}
+function empty(t,d){return `<div class="empty-state"><strong>${esc(t)</strong><p>${esc(d)</p></div>`}
+function errorBox(t,d){return `<div class="state-error"><strong>${esc(t)</strong><p>${esc(d)</p></div>`}
+function pill(s){return `<span class="status-pill status-${esc(s)"><i></i>${esc(st(s))</span>`}
+function health(ok,detail){S.health=ok;$("#runtime-indicator").classList.toggle("connected",ok);$("#runtime-status").textContent=ok?"Backend verified":"Backend disconnected";$("#connection-label").textContent=ok?"CONNECTED":"DISCONNECTED";$("#connection-label").classList.toggle("is-connected",ok);$("#connection-copy").textContent=detail|| (ok?"Health endpoint verified.":"Backend connection not verified.");}
+async function checkHealth(){health(false,"Checking backend…");try{const h=await api("/health");if(h.status!=="ok")throw Error("Unexpected health response");health(true, h.provider_configured?"Backend and model provider verified.":"Backend verified; model provider is not configured.");S.error="";return true}catch(e){S.error=e.message;health(false,e.message);return false}}
+function project(){return S.projects.find(p=>p.id===S.project)||null}
+function agentName(id){return S.agents.find(a=>a.id===id)?.name||id||"Unassigned"}
+function clearRun(){S.run=null;S.agents=[];S.tasks=[];S.messages=[];S.events=[];S.files=[]}
+function updateProjectSelect(){const x=$("#project-select");x.innerHTML='<option value="">All projects</option>'+S.projects.map(p=>`<option value="${esc(p.id)">${esc(p.name)${(p.status==="archived"?" · archived":"")</option>`).join("");if(S.projects.some(p=>p.id===S.project))x.value=S.project;else{S.project="";x.value=""}$("#edit-project").disabled=!S.project||project()?.status==="archived"}
+async function loadProjects(){try{S.projects=await api("/api/projects?include_archived=true");S.projectError="";updateProjectSelect()}catch(e){S.projectError=e.message;S.projects=[];updateProjectSelect()}}
+async function loadRun(id){S.loading=true;try{const root="/api/runs/"+encodeURIComponent(id);const [run,agents,tasks,messages,events,files]=await Promise.all([api(root),api(root+"/agents"),api(root+"/tasks"),api(root+"/messages"),api(root+"/events"),api(root+"/files")]);S.run=run;S.agents=agents;S.tasks=tasks;S.messages=messages;S.events=events;S.files=files;S.error=""}catch(e){clearRun();S.error=e.message}finally{S.loading=false}}
+async function loadRuns(){try{const q=S.project?"?limit=100&offset=0&project_id="+encodeURIComponent(S.project):"?limit=100&offset=0";S.runs=await api("/api/runs"+q);if(S.runId&&!S.runs.some(r=>r.id===S.runId))S.runId="";if(!S.runId&&S.runs.length)S.runId=S.runs[0].id;if(S.runId){localStorage.setItem("orca.runId",S.runId);await loadRun(S.runId)}else clearRun()}catch(e){S.error=e.message;S.runs=[];clearRun()}}
+async function loadProjectFiles(){S.projectFiles=[];if(S.project)try{S.projectFiles=await api("/api/projects/"+encodeURIComponent(S.project)+"/files")}catch(e){S.projectError=e.message}}
+async function refresh(){if(!await checkHealth()){S.projects=[];S.runs=[];clearRun();updateProjectSelect();render();return}await loadProjects();await loadRuns();if(S.view==="files")await loadProjectFiles();render()}
+function poll(){clearInterval(S.timer);S.timer=setInterval(async()=>{if(!S.health)return;await loadProjects();await loadRuns();if(S.view==="files")await loadProjectFiles();render();if(S.run&&terminal.includes(S.run.status))clearInterval(S.timer)},3000)}
+function runList(limit=S.runs.length){if(S.error&&!S.run)return errorBox("Could not load requests",S.error);if(!S.runs.length)return empty("No requests returned","The backend returned no requests for this selection.");return '<div class="run-list">'+S.runs.slice(0,limit).map(r=>`<button class="run-row ${(r.id===S.runId?"selected":"")" data-act="select-run" data-id="${esc(r.id)"><span class="run-row-main"><strong>${esc(r.request)</strong><small>${esc(r.id) · ${dt(r.updated_at)</small></span>${pill(r.status)</button>`).join("")+'</div>'}
+function agentList(limit=S.agents.length){if(S.loading)return empty("Loading agents","Waiting for backend records.");if(!S.run)return empty("No request selected","Select a request to view its agents.");if(!S.agents.length)return empty("No agents returned","The backend has not returned agent records.");return '<div class="record-list">'+S.agents.slice(0,limit).map(a=>`<article class="record-row"><div class="record-main"><strong>${esc(a.name)</strong><small>${esc(a.role) · ${esc(a.expertise)</small><small class="record-id">${esc(a.id)</small></div>${pill(a.status)</article>`).join("")+'</div>'}
+function taskList(limit=S.tasks.length){if(S.loading)return empty("Loading tasks","Waiting for backend records.");if(!S.run)return empty("No request selected","Select a request to view tasks.");if(!S.tasks.length)return empty("No tasks returned","No task records exist for this run yet.");return '<div class="record-list">'+S.tasks.slice(0,limit).map(t=>`<article class="task-record"><div class="task-top"><strong>${esc(t.title)</strong>${pill(t.status)</div><p>${esc(t.description)</p><small>Assigned to ${esc(agentName(t.agent_id))</small>${(t.depends_on?.length?`<small class="dependency-copy">Depends on: ${esc(t.depends_on.join(", "))</small>`:"")${(t.error?`<p class="error-text">${esc(t.error)</p>`:"")${(t.result?`<details><summary>Task result</summary><p>${esc(t.result)</p></details>`:"")</article>`).join("")+'</div>'}
+function messageList(){if(!S.run)return empty("No request selected","Select a request to view communications.");if(!S.messages.length)return empty("No messages recorded","No persisted agent messages have been returned.");return '<div class="message-list">'+S.messages.slice().reverse().map(m=>`<article class="message-row"><div class="message-route"><strong>${esc(agentName(m.sender_id))</strong><span>→</span><strong>${esc(m.recipient_id?agentName(m.recipient_id):"Broadcast")</strong><span class="message-kind">${esc(m.kind)</span></div><p>${esc(m.content)</p><small>${dt(m.created_at)</small></article>`).join("")+'</div>'}
+function planView(){if(!S.run)return empty("No request selected","Select a request to inspect its plan.");const p=S.run.plan;if(!p)return empty(S.run.status==="planning"?"Manager is planning":"No plan available",S.run.status==="planning"?"The Manager has not persisted a plan yet.":"No persisted plan is available for this run.");const can=S.run.status==="awaiting_approval", aids=p.agent_ids||{},tids=p.task_ids||{};return `<section class="panel plan-panel"><div class="panel-heading"><div><span class="panel-kicker">MAIN MANAGER PLAN · REVISION ${esc(p.request_revision||S.run.request_revision||1)</span><h2>${esc(p.summary||"Execution plan")</h2></div>${pill(S.run.status)</div>${(can?'<p class="review-notice">Review the persisted plan before execution.</p>':"")<h3 class="subheading">Agent assignments</h3><div class="plan-agent-grid">${(p.agents||[]).map(a=>`<article class="plan-agent"><strong>${esc(a.name)</strong><span>${esc(a.role)</span><small>${esc(a.expertise)</small><small class="record-id">${esc(aids[a.name]||"")</small></article>`).join("")</div><h3 class="subheading">Tasks and dependencies</h3><div class="plan-task-list">${(p.tasks||[]).map(t=>`<article class="plan-task"><div class="task-top"><strong>${esc(t.title)</strong>${pill(S.tasks.find(x=>x.id===tids[t.title])?.status||"pending")</div><p>${esc(t.description)</p><small>Assigned to ${esc(t.agent) · ${esc(aids[t.agent]||"")</small><small class="dependency-copy">${(t.depends_on?.length?"Depends on: "+esc(t.depends_on.join(", ")):"No dependencies")</small></article>`).join("")</div>${(can?'<div class="inline-actions review-actions"><button class="button button-primary" data-act="approve">Approve plan & start</button><button class="button button-danger" data-act="reject">Reject plan</button><button class="button button-secondary" data-act="edit-request">Edit request</button></div>':"")</section>`}
+function controls(){if(!S.run)return "";const s=S.run.status;return '<div class="inline-actions run-controls">'+(s==="running"?'<button class="button button-secondary" data-act="pause">Ⅱ Pause</button>':"")+(s==="paused"?'<button class="button button-primary" data-act="resume">▶ Resume</button>':"")+(active.includes(s)?'<button class="button button-danger" data-act="cancel">Cancel request</button>':"")+(s==="awaiting_approval"?'<button class="button button-secondary" data-act="edit-request">Edit request</button>':"")+'</div>'}
+function requestView(){return `<section class="panel"><div class="panel-heading"><div><span class="panel-kicker">MANAGER QUEUE</span><h2>Development requests</h2></div><button class="button button-primary" data-act="new-request">＋ New request</button></div>${runList()</section>${(S.run?`<section class="panel"><div class="panel-heading"><h2>Selected request</h2>${pill(S.run.status)</div><p class="run-request">${esc(S.run.request)</p><p class="muted">${esc(S.run.id) · Created ${dt(S.run.created_at) · Updated ${dt(S.run.updated_at)</p>${(S.run.error?`<p class="error-text">${esc(S.run.error)</p>`:"")${controls()</section>${planView()`:empty("Select a request","Choose a real request from the list above."))`}
+function networkView(){if(!S.run)return empty("No request selected","Select a request to build the agent network.");if(!S.agents.length)return empty("No agent records","No agents were returned for this run.");const ids=new Set(S.agents.map(a=>a.id)),edges=new Map();S.messages.forEach(m=>{if(ids.has(m.sender_id)&&ids.has(m.recipient_id)){const k=[m.sender_id,m.recipient_id].sort().join("|");edges.set(k,(edges.get(k)||0)+1)}});const w=680,h=Math.max(300,Math.ceil(S.agents.length/4)*150+100),cx=w/2,cy=h/2,rx=w*.37,ry=h*.35,pos=new Map(S.agents.map((a,i)=>{const z=2*Math.PI*i/S.agents.length-Math.PI/2;return[a.id,{x:cx+rx*Math.cos(z),y:cy+ry*Math.sin(z)}]}));const lines=[...edges].map(([k,n])=>{const [a,b]=k.split("|"),p=pos.get(a),q=pos.get(b);return `<g><line x1="${p.x" y1="${p.y" x2="${q.x" y2="${q.y" class="network-edge"/><text x="${((p.x+q.x)/2)" y="${((p.y+q.y)/2-8)" class="edge-count">${n</text></g>`}).join("");const nodes=S.agents.map(a=>{const p=pos.get(a.id);return `<g><circle cx="${p.x" cy="${p.y" r="31" class="network-node"/><text x="${p.x" y="${(p.y+4)" text-anchor="middle" class="network-initial">${esc((a.name||"?").slice(0,2).toUpperCase())</text><text x="${p.x" y="${(p.y+49)" text-anchor="middle" class="network-name">${esc((a.name||"").slice(0,18))</text><text x="${p.x" y="${(p.y+64)" text-anchor="middle" class="network-status">${esc(st(a.status))</text></g>`}).join("");return `<section class="panel"><div class="panel-heading"><div><span class="panel-kicker">BACKEND-DERIVED GRAPH</span><h2>Agent communication network</h2></div><span class="muted">${S.agents.length agents · ${edges.size links</span></div>${(edges.size?`<div class="network-canvas"><svg viewBox="0 0 ${w ${h" role="img" aria-label="Agent communication graph">${lines${nodes</svg></div>`:empty("No agent-to-agent messages","Links appear only when persisted messages connect two actual agent IDs."))<p class="muted">Node positions are visual layout only; agents and links come from backend records.</p></section><section class="panel"><h2>Persisted communications</h2>${messageList()</section>`}
+function activityView(){if(!S.run)return empty("No request selected","Select a request to view execution history.");return `<section class="panel"><div class="panel-heading"><div><span class="panel-kicker">PERSISTED LIFECYCLE EVENTS</span><h2>Execution history</h2></div></div>${(S.events.length?`<div class="event-list">${S.events.map(e=>`<article class="event-row"><span class="event-mark"></span><div><strong>${esc(st(e.event_type))</strong><p>${esc(JSON.stringify(e.payload||{}))</p><small>${dt(e.created_at)</small></div></article>`).join("")</div>`:empty("No lifecycle events","The backend returned no events for this run."))</section><section class="panel"><h2>Agent communications</h2>${messageList()</section>`}
+function projectsView(){if(S.projectError)return errorBox("Project request failed",S.projectError);if(!S.projects.length)return empty("No projects returned","Create a project to establish a persistent workspace.");return '<div class="project-grid">'+S.projects.map(p=>`<article class="project-card ${(p.id===S.project?"selected":"")"><div class="project-card-head"><span class="project-icon">◫</span>${pill(p.status)</div><h2>${esc(p.name)</h2><p>${esc(p.description||"No description.")</p><div class="project-meta"><span>${(p.run_count??"—") requests</span><span>Updated ${dt(p.updated_at)</span></div><div class="inline-actions"><button class="button button-secondary" data-act="select-project" data-id="${esc(p.id)">Open</button><button class="button button-secondary" data-act="edit-project" data-id="${esc(p.id)" ${(p.status==="archived"?"disabled":"")>Edit</button>${(p.status==="archived"?"":`<button class="button button-danger" data-act="archive-project" data-id="${esc(p.id)">Archive</button>`)</div></article>`).join("")+'</div>'}
+function filesView(){if(!S.project)return empty("Select a project","Choose a project in the sidebar to browse its run workspaces.");if(S.projectError)return errorBox("Could not load project files",S.projectError);if(!S.projectFiles.length)return empty("No workspace files returned","The backend file manifest contains no files for this project.");const groups=new Map();S.projectFiles.forEach(f=>{if(!groups.has(f.run_id))groups.set(f.run_id,[]);groups.get(f.run_id).push(f.path)});return [...groups].map(([rid,paths])=>`<section class="panel"><div class="panel-heading"><div><span class="panel-kicker">RUN WORKSPACE</span><h2>${esc(rid)</h2></div><span class="muted">${paths.length files</span></div><div class="file-list">${paths.map(path=>`<button class="file-row" data-act="open-file" data-run="${esc(rid)" data-path="${esc(path)"><span>▤</span><strong>${esc(path)</strong><span>Open ↗</span></button>`).join("")</div></section>`).join("")}
+function overview(){if(!S.health)return errorBox("Backend unavailable",S.error||"Verify the /health endpoint.");if(S.projectError)return errorBox("Could not load projects",S.projectError);const p=project();return `<div class="metric-grid"><article class="metric-card"><span>Projects returned</span><strong>${S.projects.length</strong><small>Actual project records</small></article><article class="metric-card"><span>Requests returned</span><strong>${S.runs.length</strong><small>${(p?"Selected project":"All projects")</small></article><article class="metric-card"><span>Agents in selected run</span><strong>${(S.run?S.agents.length:"—")</strong><small>Backend agent records</small></article><article class="metric-card"><span>Tasks in selected run</span><strong>${(S.run?S.tasks.length:"—")</strong><small>Backend task records</small></article></div><div class="overview-grid"><section class="panel"><div class="panel-heading"><div><span class="panel-kicker">SELECTED PROJECT</span><h2>${esc(p?.name||"All projects")</h2></div>${(p?pill(p.status):"")</div>${(p?`<p class="run-request">${esc(p.description||"No description.")</p><p class="muted">${(p.run_count??"—") runs · Updated ${dt(p.updated_at)</p>`:empty("No project selected","Choose a project or create one to organize development requests."))<div class="inline-actions"><button class="button button-secondary" data-act="create-project">＋ Create project</button><button class="button button-secondary" data-view="projects">Manage projects</button></div></section><section class="panel"><div class="panel-heading"><h2>Selected request</h2>${(S.run?pill(S.run.status):"")</div>${(S.run?`<p class="run-request">${esc(S.run.request)</p><p class="muted">${esc(S.run.id) · ${dt(S.run.updated_at)</p>`:empty("No request selected","Submit a request or select one from history."))</section></div><section class="panel"><div class="panel-heading"><h2>Recent requests</h2><button class="text-button" data-view="requests">View all →</button></div>${runList(5)</section>${(S.run?`<div class="overview-grid"><section class="panel"><h2>Agents</h2>${agentList(4)</section><section class="panel"><h2>Tasks</h2>${taskList(4)</section></div>`:"")`}
+function settingsView(){return `<section class="panel settings-panel"><h2>Backend connection</h2><label for="api-base">API base URL</label><input id="api-base" value="${esc(S.base)" inputmode="url"><p class="muted">For phone access, enter the laptop LAN address (not 127.0.0.1). Add this frontend origin to ORCA_CORS_ORIGINS on the backend.</p><div class="inline-actions"><button class="button button-primary" data-act="save-api">Save and verify</button><button class="button button-secondary" data-act="health-check">Check connection</button></div><p class="muted">${(S.health?"Backend health verified.":"Backend connection not verified.")</p></section>`}
+function render(){if(!S.health){$("#content-root").innerHTML=errorBox("Backend disconnected",S.error||"Connection has not been verified.");return}if(S.loading){$("#content-root").innerHTML='<section class="panel loading-panel"><span class="spinner"></span><p>Loading persisted backend records…</p></section>';return}const views={overview,projects:projectsView,requests:requestView,tasks:()=>`<section class="panel"><h2>Tasks</h2>${taskList()</section>`,agents:()=>`<section class="panel"><h2>Agents</h2>${agentList()</section>`,network:networkView,activity:activityView,files:filesView,settings:settingsView};$("#content-root").innerHTML=(views[S.view]||overview)()}
+function closeNav(){$("#sidebar").classList.remove("open");$("#mobile-scrim").classList.remove("visible");$("#mobile-menu").setAttribute("aria-expanded","false")}
+function nav(v){S.view=v;const names={overview:"Overview",projects:"Projects",requests:"Development requests",tasks:"Tasks",agents:"Agents",network:"Agent network",activity:"Execution history",files:"Files & changes",settings:"Settings"};$("#page-title").textContent=names[v]||"Overview";$("#heading-label").textContent=(names[v]||"Overview")+".";document.querySelectorAll(".nav-item").forEach(n=>n.classList.toggle("active",n.dataset.view===v));closeNav();render();if(v==="files")loadProjectFiles().then(render)}
+async function selectProject(id){S.project=id;localStorage.setItem("orca.projectId",id);S.runId="";localStorage.removeItem("orca.runId");updateProjectSelect();await loadRuns();await loadProjectFiles();render()}
+async function selectRun(id){S.runId=id;localStorage.setItem("orca.runId",id);await loadRuns();render();poll()}
+function projectDialog(p){S.editProject=!!p;$("#project-dialog-title").textContent=p?"Edit project":"Create project";$("#project-name").value=p?.name||"";$("#project-description").value=p?.description||"";$("#project-instructions").value=p?.instructions||"";$("#project-dialog").showModal()}
+function requestDialog(edit=false){if(!edit&&!project()){toast("Select or create a project first.");nav("projects");return}S.editRequest=edit;$("#request-dialog-title").textContent=edit?"Edit pending request":"New development request";$("#request-text").value=edit?S.run.request:"";$("#request-dialog-note").textContent=edit?"Editing will supersede the old plan and ask the Manager to generate a new one.":"The Manager will create a plan for review before execution.";$("#request-dialog").showModal()}
+async function submitProject(e){e.preventDefault();const body={name:$("#project-name").value.trim(),description:$("#project-description").value.trim(),instructions:$("#project-instructions").value.trim()};try{if(S.editProject){await api("/api/projects/"+encodeURIComponent(S.project),{method:"PATCH",body:JSON.stringify(body)});toast("Project updated")}else{const p=await api("/api/projects",{method:"POST",body:JSON.stringify(body)});S.project=p.id;localStorage.setItem("orca.projectId",p.id);toast("Project created")}$("#project-dialog").close();await loadProjects();await loadRuns();render()}catch(e){toast("Project save failed: "+e.message)}}
+async function submitRequest(e){e.preventDefault();const request=$("#request-text").value.trim();if(request.length<8){toast("Request must contain at least 8 characters.");return}try{if(S.editRequest){await api("/api/runs/"+encodeURIComponent(S.runId),{method:"PATCH",body:JSON.stringify({request})});toast("Request updated; Manager is regenerating the plan.")}else{const p=project(),path=p?"/api/projects/"+encodeURIComponent(p.id)+"/runs":"/api/runs";const created=await api(path,{method:"POST",body:JSON.stringify({request})});S.runId=created.run_id;localStorage.setItem("orca.runId",S.runId);toast("Request submitted to Main Manager.")}$("#request-dialog").close();await loadRuns();nav("requests");poll()}catch(e){toast("Request failed: "+e.message)}}
+async function runAction(a){if(!S.run)return;let path="/api/runs/"+encodeURIComponent(S.run.id)+"/";if(a==="reject")path+="reject?reason="+encodeURIComponent("Rejected from Orca UI.");else path+=({approve:"approve",pause:"pause",resume:"resume",cancel:"cancel"})[a];try{await api(path,{method:"POST"});toast(({approve:"Plan approved.",reject:"Plan rejected.",pause:"Pause requested.",resume:"Resume requested.",cancel:"Cancellation requested."})[a]);await loadRuns();render()}catch(e){toast("Action failed: "+e.message);await loadRuns();render()}}
+async function archiveProject(id){if(!confirm("Archive this project? History will be retained."))return;try{await api("/api/projects/"+encodeURIComponent(id),{method:"DELETE"});if(S.project===id){S.project="";localStorage.removeItem("orca.projectId")}await loadProjects();await loadRuns();render();toast("Project archived.")}catch(e){toast("Archive failed: "+e.message)}}
+async function openFile(runId,path){$("#file-run-label").textContent="RUN "+runId;$("#file-title").textContent=path;$("#file-content").textContent="Loading file…";$("#file-dialog").showModal();try{const encoded=path.split("/").map(encodeURIComponent).join("/");const f=await api("/api/runs/"+encodeURIComponent(runId)+"/files/"+encoded);$("#file-content").textContent=f.content}catch(e){$("#file-content").textContent="File unavailable: "+e.message}}
+async function saveApi(){const v=$("#api-base").value.trim().replace(/\/$/,"");if(!/^https?:\/\//.test(v)){toast("Enter a valid http(s) URL.");return}S.base=v;localStorage.setItem("orca.apiBase",v);await refresh();poll()}
+async function act(el){const a=el.dataset.act,id=el.dataset.id;if(a==="create-project")projectDialog();else if(a==="edit-project")projectDialog(S.projects.find(p=>p.id===id)||project());else if(a==="archive-project")archiveProject(id);else if(a==="new-request")requestDialog();else if(a==="edit-request")requestDialog(true);else if(["approve","reject","pause","resume","cancel"].includes(a))runAction(a);else if(a==="select-run")selectRun(id);else if(a==="select-project")selectProject(id);else if(a==="open-file")openFile(el.dataset.run,el.dataset.path);else if(a==="save-api")saveApi();else if(a==="health-check")refresh()}
+function bind(){document.addEventListener("click",e=>{const close=e.target.closest("[data-close]");if(close){$("#"+close.dataset.close).close();return}const v=e.target.closest("[data-view]");if(v){nav(v.dataset.view);return}const b=e.target.closest("[data-act]");if(b){act(b);return}if(e.target.closest("#mobile-menu")){$("#sidebar").classList.contains("open")?closeNav():($("#sidebar").classList.add("open"),$("#mobile-scrim").classList.add("visible"),$("#mobile-menu").setAttribute("aria-expanded","true"))}if(e.target.closest("#mobile-scrim"))closeNav();if(e.target.closest("#new-project"))projectDialog();if(e.target.closest("#edit-project"))projectDialog(project());if(e.target.closest("#new-request"))requestDialog();if(e.target.closest("#refresh-button"))refresh();if(e.target.closest("#theme-toggle"))document.body.classList.toggle("light-theme")});$("#project-select").addEventListener("change",e=>selectProject(e.target.value));$("#project-form").addEventListener("submit",submitProject);$("#request-form").addEventListener("submit",submitRequest);document.addEventListener("keydown",e=>{if(e.key==="Escape")closeNav()})}
+bind();updateProjectSelect();render();refresh().then(()=>{if(S.view==="files")loadProjectFiles().then(render)});poll();
