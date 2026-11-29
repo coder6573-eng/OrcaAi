@@ -82,3 +82,85 @@ def test_remote_api_is_blocked_when_token_not_configured(tmp_path, monkeypatch):
         response = client.get("/api/projects")
         assert response.status_code == 403
         assert "ORCA_API_TOKEN" in response.json()["detail"]
+
+
+
+def test_plan_edit_approval_and_rejection_lifecycle(tmp_path, monkeypatch):
+    from backend.orchestrator import Orchestrator
+
+    root = _configure(tmp_path, monkeypatch)
+
+    class Provider:
+        def chat(self, messages, tools=None):
+            if "permanent Orca AI Main Agent Manager" in messages[0]["content"]:
+                return {"content": __import__("json").dumps({
+                    "summary": "Create two small modules.",
+                    "agents": [
+                        {"name": "Module A", "role": "Writes A", "expertise": "Python", "instructions": "Write A."},
+                        {"name": "Module B", "role": "Writes B", "expertise": "Python", "instructions": "Write B."}
+                    ],
+                    "tasks": [
+                        {"title": "Write A", "description": "Create a.py", "agent": "Module A", "depends_on": []},
+                        {"title": "Write B", "description": "Create b.py", "agent": "Module B", "depends_on": []}
+                    ]
+                })}
+            return {"content": __import__("json").dumps({
+                "approved": True, "summary": "Reviewed workspace.", "checks": ["Both files exist"], "issues": []
+            })}
+
+    class Runtime:
+        def execute(self, run_id, agent, task):
+            run = db.get("runs", run_id)
+            project = db.get_project(run["project_id"])
+            filename = "a.py" if task["title"] == "Write A" else "b.py"
+            Workspace(root / "projects" / project["workspace_key"],
+                      project_id=run["project_id"], run_id=run_id).write_file(
+                          filename, "# module\n", owner_id=agent["id"])
+            return f"Wrote {filename}"
+
+    class InlineExecutor:
+        def submit(self, fn, *args):
+            fn(*args)
+
+    monkeypatch.setattr(api, "_executor", InlineExecutor())
+    monkeypatch.setattr(api, "Orchestrator", lambda: Orchestrator(
+        provider=Provider(), runtime=Runtime(), max_workers=2))
+
+    with TestClient(api.app) as client:
+        project = client.post("/api/projects", json={
+            "name": "Lifecycle project", "description": "Test", "instructions": "Use Python."
+        }).json()
+        project_id = project["id"]
+
+        created = client.post(f"/api/projects/{project_id}/runs", json={
+            "request": "Build two cooperating Python modules."
+        })
+        assert created.status_code == 202
+        run_id = created.json()["run_id"]
+        run = client.get(f"/api/runs/{run_id}").json()
+        assert run["status"] == "awaiting_approval"
+        assert len(run["plan"]["agents"]) == 2
+
+        edited = client.patch(f"/api/runs/{run_id}", json={
+            "request": "Build two revised cooperating Python modules."
+        })
+        assert edited.status_code == 200
+        assert edited.json()["request_revision"] == 2
+        assert client.get(f"/api/runs/{run_id}").json()["status"] == "awaiting_approval"
+
+        approved = client.post(f"/api/runs/{run_id}/approve")
+        assert approved.status_code == 202
+        final_run = client.get(f"/api/runs/{run_id}").json()
+        assert final_run["status"] == "completed"
+        assert final_run["request_revision"] == 2
+        assert len([task for task in client.get(f"/api/runs/{run_id}/tasks").json()
+                    if task["status"] == "completed"]) == 2
+        assert client.post(f"/api/runs/{run_id}/approve").status_code == 409
+
+        rejected = client.post(f"/api/projects/{project_id}/runs", json={
+            "request": "Create a separate plan that will be rejected."
+        })
+        rejected_id = rejected.json()["run_id"]
+        assert client.get(f"/api/runs/{rejected_id}").json()["status"] == "awaiting_approval"
+        assert client.post(f"/api/runs/{rejected_id}/reject?reason=Not%20needed").status_code == 200
+        assert client.get(f"/api/runs/{rejected_id}").json()["status"] == "rejected"
