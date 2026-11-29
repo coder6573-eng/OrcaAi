@@ -1,0 +1,65 @@
+name: UI viewport and API smoke tests
+
+on:
+  push:
+    branches: [ui-ux/command-center]
+  pull_request:
+    branches: [main]
+    paths:
+      - "index.html"
+      - "styles.css"
+      - "app.js"
+      - "tests/**"
+      - ".github/workflows/ui-smoke.yml"
+
+jobs:
+  viewport-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: backend/core-engine
+          path: backend-src
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+      - name: Install backend
+        run: python -m pip install -e backend-src
+      - name: Install Playwright
+        run: |
+          npm install --no-save --package-lock=false playwright
+          npx playwright install --with-deps chromium
+      - name: Start backend with isolated CI database and token
+        run: |
+          cd backend-src
+          ORCA_DATABASE_PATH=/tmp/orca-ui-smoke.sqlite3 ORCA_WORKSPACE_ROOT=/tmp/orca-ui-smoke-workspace ORCA_API_TOKEN=ui-smoke-token ORCA_CORS_ORIGINS=http://127.0.0.1:4319 nohup uvicorn backend.api:app --host 127.0.0.1 --port 8000 >/tmp/orca-api.log 2>&1 &
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent http://127.0.0.1:8000/health >/dev/null; then exit 0; fi
+            sleep 1
+          done
+          cat /tmp/orca-api.log
+          exit 1
+      - name: Start static frontend server
+        run: |
+          nohup python -m http.server 4319 --bind 127.0.0.1 >/tmp/orca-frontend.log 2>&1 &
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent http://127.0.0.1:4319 >/dev/null; then exit 0; fi
+            sleep 1
+          done
+          cat /tmp/orca-frontend.log
+          exit 1
+      - name: Test mobile, tablet, desktop and real API integration
+        run: node tests/ui-smoke.mjs
+      - name: Upload viewport screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: orca-ui-viewport-screenshots
+          path: artifacts/*.png
+          if-no-files-found: warn
+          retention-days: 14
