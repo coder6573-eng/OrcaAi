@@ -4,6 +4,7 @@ from fastapi.testclient import TestClient
 
 from backend import db
 import backend.api as api
+import backend.orchestrator as orchestrator_module
 import backend.workspace as workspace_module
 from backend.workspace import Workspace
 
@@ -12,6 +13,8 @@ def _configure(tmp_path, monkeypatch):
     root = tmp_path / "workspace"
     monkeypatch.setattr(db, "settings", SimpleNamespace(database_path=tmp_path / "orca.db"))
     monkeypatch.setattr(workspace_module, "settings", SimpleNamespace(workspace_root=root))
+    monkeypatch.setattr(orchestrator_module, "settings",
+                        SimpleNamespace(max_agents=8, workspace_root=root))
     monkeypatch.setattr(api, "settings", SimpleNamespace(
         database_path=tmp_path / "orca.db", workspace_root=root,
         api_token="", cors_origins=(), api_key=""))
