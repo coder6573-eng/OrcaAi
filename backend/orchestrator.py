@@ -26,9 +26,7 @@ _cancel_lock = threading.Lock()
 
 def request_cancel(run_id: str) -> bool:
     with _cancel_lock:
-        event = _cancel_events.get(run_id)
-        if event is None:
-            return False
+        event = _cancel_events.setdefault(run_id, threading.Event())
         event.set()
         return True
 
@@ -57,8 +55,8 @@ class Orchestrator:
         ])
         plan = self._extract_json(response.get("content") or "")
         agents, tasks = plan.get("agents", []), plan.get("tasks", [])
-        if len(agents) < 2 or not tasks:
-            raise ValueError("A development plan must create at least two agents and one task.")
+        if not agents or not tasks:
+            raise ValueError("A development plan must create at least one agent and one task.")
         if len(agents) > settings.max_agents:
             raise ValueError(f"Planner proposed {len(agents)} agents; maximum is {settings.max_agents}.")
         agent_ids: dict[str, str] = {}
@@ -145,8 +143,10 @@ class Orchestrator:
     def run(self, run_id: str, request: str) -> None:
         cancel = threading.Event()
         with _cancel_lock:
-            _cancel_events[run_id] = cancel
+            cancel = _cancel_events.setdefault(run_id, cancel)
         try:
+            if cancel.is_set():
+                raise InterruptedError("Run cancelled before execution started.")
             plan = self.plan(run_id, request)
             pending = {task["id"]: task for task in db.list_for_run("tasks", run_id)}
             completed_titles: set[str] = set()
