@@ -2,9 +2,10 @@ import json
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 from backend import db
-from backend.config import settings
+import backend.orchestrator as orchestrator_module
 from backend.orchestrator import Orchestrator
 from backend.workspace import Workspace
 
@@ -62,19 +63,21 @@ class DemoRuntime:
 
 
 def test_manager_runs_two_agents_in_parallel_and_evaluates(tmp_path, monkeypatch):
-    monkeypatch.setattr(settings, "database_path", tmp_path / "orca.db")
-    monkeypatch.setattr(settings, "workspace_root", tmp_path / "workspaces")
+    workspace_root = tmp_path / "workspaces"
+    monkeypatch.setattr(db, "settings", SimpleNamespace(database_path=tmp_path / "orca.db"))
+    monkeypatch.setattr(orchestrator_module, "settings",
+                        SimpleNamespace(max_agents=8, workspace_root=workspace_root))
     db.initialize()
     request = "Build a small calculator with arithmetic and interface modules."
     run_id = db.create_run(request)
-    runtime = DemoRuntime(settings.workspace_root)
+    runtime = DemoRuntime(workspace_root)
     Orchestrator(provider=DemoProvider(), runtime=runtime, max_workers=2).run(run_id, request)
 
     run = db.get("runs", run_id)
     agents = db.list_for_run("agents", run_id)
     tasks = db.list_for_run("tasks", run_id)
     messages = db.list_for_run("messages", run_id)
-    workspace = settings.workspace_root / run_id
+    workspace = workspace_root / run_id
 
     assert run["status"] == "completed"
     assert len(agents) == 2
