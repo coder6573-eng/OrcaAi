@@ -221,7 +221,7 @@ def get_knowledge(run_id: str) -> list[dict[str, Any]]:
 def claim_file(project_id: str, path: str, agent_id: str, run_id: str) -> tuple[bool, str | None]:
     """Atomically claim a project-relative path; ownership survives backend restarts and runs."""
     with _lock, connect() as conn:
-        row = conn.execute("SELECT owner_agent_id FROM file_ownership WHERE project_id=? AND path=?",
+        row = conn.execute("SELECT owner_agent_id,owner_run_id FROM file_ownership WHERE project_id=? AND path=?",
                            (project_id, path)).fetchone()
         if row and row["owner_agent_id"] != agent_id:
             owner_run = conn.execute("SELECT status FROM runs WHERE id=?",
