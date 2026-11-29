@@ -16,9 +16,12 @@ def migrate_legacy_workspaces() -> int:
         project = db.get_project(run["project_id"])
         if not project:
             continue
-        old_root = (settings.workspace_root / run["id"]).resolve()
+        old_path = settings.workspace_root / run["id"]
+        if old_path.is_symlink():
+            continue
+        old_root = old_path.resolve()
         new_root = (settings.workspace_root / "projects" / project["workspace_key"]).resolve()
-        if old_root == new_root or not old_root.exists() or old_root.is_symlink():
+        if old_root == new_root or not old_root.exists():
             continue
         new_root.parent.mkdir(parents=True, exist_ok=True)
         if new_root.exists():
@@ -74,7 +77,7 @@ class Workspace:
         if target.is_file():
             return [target.relative_to(self.root).as_posix()]
         return sorted(p.relative_to(self.root).as_posix() for p in target.rglob("*")
-                      if p.is_file() and not any(part.startswith(".") for part in p.relative_to(self.root).parts))
+                      if p.is_file() and not p.is_symlink() and not any(part.startswith(".") for part in p.relative_to(self.root).parts))
 
     def read_file(self, path: str) -> str:
         target = self.resolve(path)
