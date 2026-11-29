@@ -21,8 +21,6 @@ class Settings:
     workspace_root: Path = Path(os.getenv("ORCA_WORKSPACE_ROOT", "workspace")).resolve()
     max_agents: int = int(os.getenv("ORCA_MAX_AGENTS", "8"))
     max_tool_rounds: int = int(os.getenv("ORCA_MAX_TOOL_ROUNDS", "12"))
-    max_command_seconds: int = int(os.getenv("ORCA_MAX_COMMAND_SECONDS", "30"))
-    enable_commands: bool = os.getenv("ORCA_ENABLE_COMMANDS", "false").lower() == "true"
     host: str = os.getenv("ORCA_HOST", "127.0.0.1")
     port: int = int(os.getenv("ORCA_PORT", "8000"))
 
