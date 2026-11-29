@@ -33,7 +33,7 @@ Project files live under `ORCA_WORKSPACE_ROOT/projects/{project_id}` and persist
 - `GET /api/runs/{run_id}/agents`, `/tasks`, `/messages` — persisted execution records.
 - `GET /api/runs/{run_id}/files` and `/files/{path}` — project workspace files visible to the run.
 
-Run states include `planning`, `awaiting_approval`, `running`, `paused`, `cancellation_requested`, `completed`, `failed`, `rejected` and `cancelled`. Agents move through `created`, `working`, `idle`, `completed`, `failed`, `cancelled` and `interrupted`. Tasks include `pending`, `running`, `completed`, `failed`, `blocked`, `cancelled` and `superseded`.
+Run states include `planning`, `awaiting_approval`, `running`, `paused`, `cancellation_requested`, `completed`, `failed`, `rejected` and `cancelled`. Agents move through `created`, `working`, `idle`, `completed`, `failed`, `rejected`, `cancelled` and `interrupted`. Tasks include `pending`, `running`, `completed`, `failed`, `blocked`, `rejected`, `cancelled` and `superseded`.
 
 ## Events and live updates
 - `GET /api/runs/{run_id}/events?after=0&limit=200` — durable, ordered event polling. Persisted events are replayable after reconnect or backend restart.
