@@ -46,7 +46,7 @@ try{
   await live.getByRole("button",{name:"Save project"}).click();
   await live.waitForFunction(()=>document.querySelector("#project-select")?.value!=="");
   const projectId=await live.locator("#project-select").inputValue();
-  await live.locator('[data-view="projects"]').click();
+  await live.locator(".nav-item[data-view='projects']").click();
   await live.getByText("Viewport integration project",{exact:true}).waitFor();
   const connectedDimensions=await live.evaluate(()=>({viewport:window.innerWidth,document:document.documentElement.scrollWidth,body:document.body.scrollWidth}));
   assert.ok(connectedDimensions.document<=connectedDimensions.viewport+1,"Connected document overflow: "+JSON.stringify(connectedDimensions));
