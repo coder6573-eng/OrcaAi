@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 
 from backend import db
 from backend.config import settings
-from backend.orchestrator import Orchestrator
+from backend.orchestrator import Orchestrator, request_cancel
 
 _executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="orca-runner")
 
@@ -62,6 +62,16 @@ def get_run(run_id: str):
     run["plan"] = json.loads(run.pop("plan_json")) if run.get("plan_json") else None
     run["result"] = json.loads(run["result"]) if run.get("result") else None
     return run
+
+
+@app.post("/api/runs/{run_id}/cancel", status_code=202)
+def cancel_run(run_id: str):
+    run = db.get("runs", run_id)
+    if not run:
+        raise HTTPException(404, "Run not found")
+    if run["status"] not in {"planning", "running"} or not request_cancel(run_id):
+        raise HTTPException(409, "Run is not currently cancellable")
+    return {"run_id": run_id, "status": "cancellation_requested"}
 
 
 @app.get("/api/runs/{run_id}/agents")
