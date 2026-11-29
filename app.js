@@ -33,11 +33,12 @@ function statusPill(status) {
   return `<span class="status-pill ${esc(status)}"><i></i>${esc(statusLabel(status))}</span>`;
 }
 function shellStatus() {
-  $("#runtime-status").textContent = state.run ? `Run · ${statusLabel(state.run.status)}` : "No run connected";
+  $("#runtime-status").textContent = state.loading ? "Loading backend records" : state.run ? `Run · ${statusLabel(state.run.status)}` : "No run connected";
   $("#run-cancel").hidden = !(state.run && ["planning","running"].includes(state.run.status));
   $("#runtime-indicator").classList.toggle("connected", !!state.run);
-  $("#connection-copy").textContent = state.error
-    ? `Backend unavailable: ${state.error}`
+  $("#connection-copy").textContent = state.loading
+    ? "Fetching persisted run, agent, task and message records."
+    : state.error ? `Backend unavailable: ${state.error}`
     : state.run ? `Connected to run ${state.run.id}` : "Connect to the backend and start a run, or enter an existing run ID.";
   if(state.error) $("#runtime-status").textContent = "Backend unavailable";
 }
@@ -49,6 +50,7 @@ function renderOverview() {
     completed: state.tasks.filter(t=>t.status==="completed").length
   };
   $("#content-root").innerHTML = `
+    ${state.loading?`<section class="panel"><p class="muted">Loading persisted backend records…</p></section>`:""}
     <div class="metric-grid">
       <article class="metric-card"><span>Agents created</span><strong>${state.run?counts.agents:"—"}</strong><small>From this run</small></article>
       <article class="metric-card"><span>Working agents</span><strong>${state.run?counts.working:"—"}</strong><small>Backend lifecycle state</small></article>
@@ -71,11 +73,13 @@ function renderOverview() {
     <section class="panel"><div class="panel-heading"><div><span class="panel-kicker">COLLABORATION</span><h2>Recent messages</h2></div><button class="text-button" data-view="network">Open network →</button></div>${renderMessages(4)}</section>`;
 }
 function renderAgentRows(limit=state.agents.length) {
+  if (state.loading) return empty("Loading agent records","Waiting for the backend response.");
   if (!state.run) return empty("Agents not connected","Connect to a run to load agents created by the Main Manager.");
   if (!state.agents.length) return empty("No agents returned","The backend has not returned any agent records for this run yet.");
   return state.agents.slice(0,limit).map(a=>`<article class="record-row"><div class="record-main"><strong>${esc(a.name)}</strong><small>${esc(a.role)} · ${esc(a.expertise)}</small><small class="record-id">${esc(a.id)}</small></div>${statusPill(a.status)}</article>`).join("");
 }
 function renderTaskRows(limit=state.tasks.length) {
+  if (state.loading) return empty("Loading task records","Waiting for the backend response.");
   if (!state.run) return empty("Tasks not connected","Connect to a run to load actual task records.");
   if (!state.tasks.length) return empty("No tasks returned","No task records are available for this run yet.");
   return state.tasks.slice(0,limit).map(t=>{
@@ -84,6 +88,7 @@ function renderTaskRows(limit=state.tasks.length) {
   }).join("");
 }
 function renderMessages(limit=state.messages.length) {
+  if (state.loading) return empty("Loading communications","Waiting for the backend response.");
   if (!state.run) return empty("Communications not connected","Connect to a run to load persisted agent messages.");
   if (!state.messages.length) return empty("No communications recorded","No messages have been returned for this run.");
   return state.messages.slice(-limit).reverse().map(m=>{
@@ -135,8 +140,8 @@ function renderView(view) {
   $("#sidebar").classList.remove("open");
 }
 async function refreshRun() {
-  if(!state.runId) { state.run=null; state.agents=[]; state.tasks=[]; state.messages=[]; shellStatus(); renderView(state.activeView); return; }
-  state.loading=true;
+  if(!state.runId) { state.loading=false; state.error=""; state.run=null; state.agents=[]; state.tasks=[]; state.messages=[]; shellStatus(); renderView(state.activeView); return; }
+  state.loading=true; shellStatus(); renderView(state.activeView);
   try {
     const [run,agents,tasks,messages]=await Promise.all([
       api(`/api/runs/${encodeURIComponent(state.runId)}`),
