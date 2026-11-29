@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -13,6 +14,11 @@ class WorkspaceError(RuntimeError):
 
 
 class Workspace:
+    """Run-scoped filesystem with path containment and cooperative file ownership."""
+
+    _ownership_lock = threading.RLock()
+    _owners: dict[str, str] = {}
+
     def __init__(self, root: Path | None = None):
         self.root = (root or settings.workspace_root).resolve()
         self.root.mkdir(parents=True, exist_ok=True)
@@ -40,15 +46,24 @@ class Workspace:
             raise WorkspaceError("Files larger than 1 MB cannot be read through the agent tool.")
         return target.read_text(encoding="utf-8")
 
-    def write_file(self, path: str, content: str) -> str:
+    def write_file(self, path: str, content: str, owner_id: str = "local") -> str:
         target = self.resolve(path)
         if len(content.encode("utf-8")) > 1_000_000:
             raise WorkspaceError("File writes are limited to 1 MB.")
-        target.parent.mkdir(parents=True, exist_ok=True)
         if target.exists() and target.is_symlink():
             raise WorkspaceError("Writing through symbolic links is not allowed.")
-        target.write_text(content, encoding="utf-8")
-        return f"Wrote {len(content)} characters to {path}"
+        key = str(target)
+        with self._ownership_lock:
+            current_owner = self._owners.get(key)
+            if current_owner is not None and current_owner != owner_id:
+                raise WorkspaceError(
+                    f"File ownership conflict for {path}: owned by agent {current_owner}; "
+                    f"agent {owner_id} cannot overwrite it."
+                )
+            self._owners[key] = owner_id
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(content, encoding="utf-8")
+        return f"Wrote {len(content)} characters to {path}; owner={owner_id}"
 
     def run_command(self, command: list[str]) -> str:
         if not settings.enable_commands:
@@ -71,34 +86,27 @@ class Workspace:
 
 
 TOOL_DEFINITIONS: list[dict[str, Any]] = [
-    {"type": "function", "function": {"name": "list_files", "description": "List project files.",
+    {"type": "function", "function": {"name": "list_files", "description": "List files in your run's isolated project workspace.",
      "parameters": {"type": "object", "properties": {"path": {"type": "string"}}, "required": []}}},
     {"type": "function", "function": {"name": "read_file", "description": "Read a UTF-8 project file.",
      "parameters": {"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]}}},
-    {"type": "function", "function": {"name": "write_file", "description": "Create or replace a project file in your assigned workspace.",
-     "parameters": {"type": "object", "properties": {"path": {"type": "string"}, "content": {"type": "string"}},
-                    "required": ["path", "content"]}}},
-    {"type": "function", "function": {"name": "run_command", "description": "Run an allowlisted command in the project workspace. May be disabled.",
-     "parameters": {"type": "object", "properties": {"command": {"type": "array", "items": {"type": "string"}}},
-                    "required": ["command"]}}},
+    {"type": "function", "function": {"name": "write_file", "description": "Create or replace a file you own in your run's isolated workspace. Another agent's file cannot be overwritten.",
+     "parameters": {"type": "object", "properties": {"path": {"type": "string"}, "content": {"type": "string"}}, "required": ["path", "content"]}}},
+    {"type": "function", "function": {"name": "run_command", "description": "Run an allowlisted command in this run's isolated workspace. May be disabled.",
+     "parameters": {"type": "object", "properties": {"command": {"type": "array", "items": {"type": "string"}}}, "required": ["command"]}}},
 ]
 
 TOOL_DEFINITIONS.extend([
     {"type": "function", "function": {"name": "send_message",
-     "description": "Send a traceable message to another agent or the Main Manager. Use the recipient agent ID from the run roster; use null for a team-wide message.",
-     "parameters": {"type": "object", "properties": {
-         "recipient_id": {"type": ["string", "null"]}, "kind": {"type": "string"},
-         "content": {"type": "string"}},
-         "required": ["kind", "content"]}}},
+     "description": "Send a traceable message to another agent or the Main Manager. Use a recipient agent ID from the run roster; null means team-wide.",
+     "parameters": {"type": "object", "properties": {"recipient_id": {"type": ["string", "null"]}, "kind": {"type": "string"}, "content": {"type": "string"}}, "required": ["kind", "content"]}}},
     {"type": "function", "function": {"name": "read_messages",
-     "description": "Read the run's collaboration history to see questions, handoffs and findings from other agents.",
+     "description": "Read collaboration history for handoffs and findings.",
      "parameters": {"type": "object", "properties": {}, "required": []}}},
     {"type": "function", "function": {"name": "read_shared_knowledge",
-     "description": "Read the current shared project knowledge store.",
+     "description": "Read shared project knowledge.",
      "parameters": {"type": "object", "properties": {}, "required": []}}},
     {"type": "function", "function": {"name": "publish_knowledge",
-     "description": "Publish or update a reusable project fact, decision, API contract or finding for the whole team.",
-     "parameters": {"type": "object", "properties": {
-         "key": {"type": "string"}, "value": {"type": "string"}},
-         "required": ["key", "value"]}}}
+     "description": "Publish a reusable project fact or interface decision for the team.",
+     "parameters": {"type": "object", "properties": {"key": {"type": "string"}, "value": {"type": "string"}}, "required": ["key", "value"]}}},
 ])
