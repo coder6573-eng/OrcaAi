@@ -31,8 +31,6 @@ class AgentRuntime:
             return workspace.read_file(arguments["path"])
         if name == "write_file":
             return workspace.write_file(arguments["path"], arguments["content"], owner_id=agent["id"])
-        if name == "run_command":
-            return workspace.run_command(arguments["command"])
         if name == "send_message":
             message_id = db.add_message(run_id, agent["id"], arguments.get("recipient_id"),
                                         arguments.get("kind", "discussion"), arguments["content"])
