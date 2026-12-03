@@ -1,0 +1,42 @@
+name: Run spiking language experiment 3
+
+on:
+  push:
+    branches:
+      - experiment/spiking-language-exp3
+    paths:
+      - "experiments/spiking_language_exp3.py"
+      - ".github/workflows/spiking-language-exp3.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  run-experiment:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install NumPy
+        run: python -m pip install --disable-pip-version-check numpy
+
+      - name: Run experiment
+        run: |
+          mkdir -p experiment-results
+          python -u experiments/spiking_language_exp3.py 2>&1 | tee experiment-results/experiment3.log
+
+      - name: Upload experiment log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: spiking-language-experiment-3-log
+          path: experiment-results/experiment3.log
+          if-no-files-found: warn
