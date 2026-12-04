@@ -35,7 +35,7 @@ def make_network():
     weights = rng.uniform(0.015, 0.06, size=(N, DEGREE)).astype(np.float32) * signs
     return targets, weights
 
-def step(pre, targets, weights, previous):
+def step(pre, targets, weights, previous, plastic=True):
     # Input and recent recurrent winners jointly drive the next population.
     pre = np.unique(np.concatenate((pre, previous))).astype(np.int32)
     edge_targets = targets[pre].reshape(-1)
@@ -57,10 +57,7 @@ def step(pre, targets, weights, previous):
         post = pre[:min(CONTEXT_WIDTH, len(pre))]
     # Local pair-based STDP approximation: co-active pre->post edges potentiate;
     # active presynaptic edges not followed by a postsynaptic spike depress slightly.
-    hit = np.isin(edge_targets, post, assume_unique=False).reshape(len(pre), DEGREE)
-    delta = np.where(hit, ETA_PLUS, -ETA_MINUS).astype(np.float32)
-    weights[pre] += delta
-    weights[pre] = np.clip(weights[pre], -0.25, 0.25)
+    if plastic:\n        hit = np.isin(edge_targets, post, assume_unique=False).reshape(len(pre), DEGREE)\n        delta = np.where(hit, ETA_PLUS, -ETA_MINUS).astype(np.float32)\n        weights[pre] += delta\n        weights[pre] = np.clip(weights[pre], -0.25, 0.25)
     return post.astype(np.int32)
 
 def main():
@@ -99,9 +96,7 @@ def main():
         row[nxt] = row.get(nxt, 0) + 1
     previous = np.empty(0, dtype=np.int32)
     for i in range(split, len(words) - 1):
-        active = step(codes[words[i]], targets, weights, previous)
-        previous = active
-        scores = {}
+        active = step(codes[words[i]], targets, weights, previous, plastic=False)\n        previous = active\n        scores = {}
         for neuron in active[::2]:
             for wid, count in readout.get(int(neuron), {}).items():
                 scores[wid] = scores.get(wid, 0) + count
