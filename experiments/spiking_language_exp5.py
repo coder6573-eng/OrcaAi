@@ -60,7 +60,7 @@ def step(pre, targets, weights, previous):
     hit = np.isin(edge_targets, post, assume_unique=False).reshape(len(pre), DEGREE)
     delta = np.where(hit, ETA_PLUS, -ETA_MINUS).astype(np.float32)
     weights[pre] += delta
-    np.clip(weights[pre], -0.25, 0.25, out=weights[pre])
+    weights[pre] = np.clip(weights[pre], -0.25, 0.25)
     return post.astype(np.int32)
 
 def main():
