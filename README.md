@@ -4,7 +4,7 @@ Orca AI is a dynamic multi-agent software engineering system coordinated by a pe
 
 ## Frontend
 
-The dependency-free frontend uses HTML, CSS and vanilla JavaScript. It is integrated against the V1 routes implemented in `backend/api.py` on `backend/core-engine`. Note: the branch's `backend/API.md` currently lags the API implementation; see `docs/FRONTEND_API_CONTRACT.md` for the route mapping verified from source.
+The dependency-free frontend uses HTML, CSS and vanilla JavaScript. It is integrated against the V1 routes implemented in `backend/api.py` on `main`. See `backend/API.md` for the canonical route/security contract and `docs/FRONTEND_API_CONTRACT.md` for frontend-specific data and rendering rules.
 
 ### Run locally
 
