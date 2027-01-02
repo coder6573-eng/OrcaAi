@@ -22,7 +22,7 @@
 | Project file manifest | `GET /api/projects/{project_id}/files` returns `[{run_id,path}]` |
 | File ownership | `GET /api/projects/{project_id}/ownership` |
 | Read workspace file | `GET /api/runs/{run_id}/files/{path}` returns `{path,content}` |
-| Optional event stream | `GET /api/runs/{run_id}/events/stream` (SSE; current UI uses polling) |
+| Optional event stream | `GET /api/runs/{run_id}/events/stream` (authenticated SSE with `Last-Event-ID` replay; the UI reconnects with bounded backoff and keeps 15-second polling as a fallback) |
 
 ## Authentication and mobile network access
 
@@ -49,7 +49,7 @@
 - Editing a pending request supersedes previous plan agent/task records and starts a new planning revision.
 - Pause and cancellation are cooperative as implemented by the backend.
 - The UI sends lifecycle actions to documented API routes and refreshes from backend state; a success toast is shown only after a successful response.
-- The frontend currently polls records every three seconds. SSE is available in the backend but is not used by this implementation.
+- The frontend consumes the authenticated SSE endpoint for live run events, replays from the last received sequence after reconnecting, and refreshes persisted run records when events arrive. A 15-second polling fallback keeps the UI current if streaming is unavailable. The stream is stopped when the selected run becomes terminal or changes.
 
 ## Responsive validation
 
