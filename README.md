@@ -26,7 +26,7 @@ The dependency-free frontend uses HTML, CSS and vanilla JavaScript. It is integr
 - Project-scoped development requests and persisted request history.
 - Main Manager plan review, approval, rejection and pending-request editing.
 - Pause, resume and cancel controls using backend lifecycle routes.
-- Actual agent/task/message/event records with backend polling.
+- Actual agent/task/message/event records with authenticated live SSE updates and a 15-second polling fallback.
 - Agent network derived from persisted agent-to-agent messages.
 - Shared project workspace file manifest, file contents and recorded file ownership.
 - Explicit disconnected, loading, empty and error states. The connected indicator is green only after `GET /health` succeeds.
@@ -41,7 +41,7 @@ GitHub Actions runs Playwright checks at 360px, 390px, 768px and 1280px for hori
 
 - `index.html` — application shell and dialogs
 - `styles.css` — responsive layout and mobile navigation
-- `app.js` — backend API client, polling and rendering
+- `app.js` — backend API client, authenticated SSE updates, fallback polling and rendering
 - `docs/FRONTEND_API_CONTRACT.md` — route mapping and known API limitations
 - `tests/ui-smoke.mjs` — Playwright viewport tests
 - `.github/workflows/ui-smoke.yml` — viewport CI workflow
