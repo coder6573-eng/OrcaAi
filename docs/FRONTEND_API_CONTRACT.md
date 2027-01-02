@@ -1,6 +1,6 @@
 # Frontend/backend integration contract
 
-**Integration target:** `backend/api.py` on `backend/core-engine`, currently reporting FastAPI version `1.0.0`. The branch's `backend/API.md` is stale and does not yet document all routes implemented in the API module; a documentation update has been requested on backend PR #2.
+**Integration target:** `backend/api.py` on `main`, currently reporting FastAPI version `1.0.0`. `backend/API.md` is the canonical backend route/security contract; this document records the frontend-specific mapping and data-display rules.
 
 ## API mapping
 
